@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CS2 Crosshair CFG Generator</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <div>
+        <h1>CS2 Crosshair CFG Generator</h1>
+        <p class="subtitle">
+          Decode a CS2 crosshair share code (<code>CS...</code>) into a ready-to-use <code>.cfg</code> file with optional lineup metadata.
+        </p>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- Left column: share code and info fields -->
+      <section class="panel" aria-labelledby="inputs-heading">
+        <h2 id="inputs-heading" class="sr-only">Crosshair Options</h2>
+
+        <div class="field-group">
+          <div class="label-row">
+            <label for="share-code">CS2 Crosshair Share Code</label>
+            <div class="inline-actions">
+              <button type="button" id="clear-code-btn" class="link-btn">Clear</button>
+            </div>
+          </div>
+          <input
+            id="share-code"
+            type="text"
+            class="mono-input"
+            placeholder="CS..."
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          >
+          <p id="code-status" class="hint" role="status" aria-live="polite">
+            Paste a CS2 crosshair share code (starts with <code>CS</code>, 46 characters).
+          </p>
+        </div>
+
+        <fieldset class="info-fieldset">
+          <legend>Crosshair Info Fields <span class="optional-tag">(Optional)</span></legend>
+          <p class="hint">
+            These lines go at the top of the file, above the <code>cl_</code> commands. Drag a row by its handle (or focus it and press the up/down arrow keys) to reorder. The dropdown sets how a line is written, the lock keeps a line when you clear fields or reload the page, the pencil edits a line (its text, prefix and explanation, and variables such as <code>$Height$</code>), and ✕ leaves it out. Everything here is remembered in this browser.
+          </p>
+
+          <div class="fields-toolbar">
+            <button type="button" id="presets-toggle" class="secondary-btn" aria-expanded="false" aria-controls="presets-panel">Presets ▾</button>
+            <button type="button" id="clear-fields-btn" class="secondary-btn" title="Empties every unlocked field. Prefixes, explanations, modes and locked fields stay as they are.">Clear fields</button>
+          </div>
+          <p id="preset-status" class="hint" role="status" aria-live="polite"></p>
+
+          <div id="presets-panel" class="presets-panel" hidden>
+            <div class="preset-save">
+              <input id="preset-name" type="text" maxlength="40" placeholder="Preset name" autocomplete="off" spellcheck="false" aria-label="Preset name">
+              <button type="button" id="preset-save-btn" class="primary-btn small-btn">Save current</button>
+            </div>
+            <p class="hint">Saves the layout, prefixes, explanations, modes, locks and everything filled in (not the share code). Saving under an existing name replaces it. <strong>Default</strong> is built in and puts everything back as it was when you first opened the tool.</p>
+            <ul id="preset-list" class="preset-list" aria-label="Presets"></ul>
+            <div class="preset-files">
+              <button type="button" id="preset-export-btn" class="secondary-btn small-btn">Export presets</button>
+              <button type="button" id="preset-import-btn" class="secondary-btn small-btn">Import presets…</button>
+              <input type="file" id="preset-file" accept=".json,application/json" hidden>
+            </div>
+            <p class="hint">Presets are stored in this browser. Export them to a file to back them up or to use them on another device.</p>
+          </div>
+
+          <ol id="fields-list" class="fields-list" aria-label="Lines in the file, in order"></ol>
+
+          <div>
+            <button type="button" id="add-custom-btn" class="secondary-btn">Add field</button>
+          </div>
+
+          <div id="omitted-section" class="omitted" hidden>
+            <h3 class="omitted-title">Omitted</h3>
+            <ul id="omitted-list" class="omitted-list"></ul>
+          </div>
+        </fieldset>
+      </section>
+
+      <!-- Right column (or below on narrow screens): editable preview and save -->
+      <section class="panel preview-panel" aria-labelledby="preview-heading">
+        <div class="label-row">
+          <div class="preview-title-wrap">
+            <h2 id="preview-heading">Editable CFG Preview</h2>
+            <span id="edited-badge" class="badge hidden">Edited manually</span>
+          </div>
+          <div class="inline-actions">
+            <button type="button" id="reset-preview-btn" class="secondary-btn" disabled>Reset from fields</button>
+            <button type="button" id="copy-cfg-btn" class="secondary-btn" disabled>Copy CFG</button>
+          </div>
+        </div>
+
+        <textarea
+          id="cfg-preview"
+          class="cfg-textarea mono-input"
+          spellcheck="false"
+          placeholder="Paste a valid CS... share code to populate the CFG preview.&#10;You can edit any line here before saving."
+          aria-label="Editable CFG preview"
+        ></textarea>
+
+        <div class="save-section">
+          <label class="check-row" for="sanitize-name">
+            <input type="checkbox" id="sanitize-name" checked>
+            <span>Clean up the file name <span class="check-detail">(spaces become <code>_</code>, special characters are removed, so it is safe in binds and aliases)</span></span>
+          </label>
+          <p id="filename-preview" class="hint" aria-live="polite"></p>
+          <div class="save-row">
+            <div class="save-buttons">
+              <button type="button" id="download-btn" class="primary-btn">
+                Download .cfg
+              </button>
+            </div>
+            <div class="donate" id="donate">
+              <script src="https://storage.ko-fi.com/cdn/widget/Widget_2.js"></script>
+              <script>
+                (function () {
+                  if (window.kofiwidget2) {
+                    kofiwidget2.init('Donate', '#f2a946', 'N5X62AQYYR');
+                    kofiwidget2.draw();
+                  } else {
+                    // Ko-fi's script didn't load (offline, or blocked by an extension): show a plain link.
+                    document.currentScript.insertAdjacentHTML(
+                      'beforebegin',
+                      '<a class="donate-link" href="https://ko-fi.com/N5X62AQYYR" target="_blank" rel="noopener">Donate</a>'
+                    );
+                  }
+                })();
+              </script>
+            </div>
+          </div>
+          <p id="save-status" class="hint" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./crosshair.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
