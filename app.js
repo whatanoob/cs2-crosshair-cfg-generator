@@ -59,9 +59,7 @@
   };
 
   // --- Saved preferences (per browser, via localStorage) ---
-  const PREFS_KEY = "cs2-crosshair-extractor:prefs:v4";
-  const V3_KEY = "cs2-crosshair-extractor:prefs:v3";
-  const V2_KEY = "cs2-crosshair-extractor:prefs:v2";
+  const PREFS_KEY = "cs2-crosshair-cfg-generator:prefs";
 
   function readStored(key) {
     try {
@@ -73,23 +71,9 @@
   }
 
   function loadPrefs() {
-    let stored = readStored(PREFS_KEY);
-    let fields;
-
-    if (stored || (stored = readStored(V3_KEY))) {
-      // Fields saved before variables existed are converted by sanitizeFields.
-      fields = Array.isArray(stored.fields)
-        ? Core.sanitizeFields(stored.fields)
-        : Core.defaultFields();
-    } else if ((stored = readStored(V2_KEY))) {
-      fields = Core.fieldsFromPreviousVersion(stored);
-    } else {
-      stored = {};
-      fields = Core.defaultFields();
-    }
-
+    const stored = readStored(PREFS_KEY) || {};
     return {
-      fields,
+      fields: Array.isArray(stored.fields) ? Core.sanitizeFields(stored.fields) : Core.defaultFields(),
       sanitizeName: stored.sanitizeName !== false,
       presets: Core.sanitizePresets(stored.presets),
     };
@@ -258,8 +242,8 @@
     btn.innerHTML = locked ? ICONS.locked : ICONS.unlocked;
     btn.setAttribute("aria-pressed", String(locked));
     const label = locked
-      ? "Locked: kept when you clear fields and when you reload the page. Click to unlock."
-      : "Unlocked: emptied when you clear fields and not kept when you reload the page. Click to lock.";
+      ? "Locked: kept when you clear fields and when you reload the page."
+      : "Unlocked: emptied when you clear fields and not kept when you reload the page.";
     btn.title = label;
     btn.setAttribute("aria-label", label);
   }
@@ -311,8 +295,8 @@
     const edit = row.querySelector(".edit-btn");
 
     note.textContent = r.waiting
-      ? "This field has hidden text that is waiting for its variables to be filled in, so it can't be edited here. Press the pencil to edit it."
-      : "This field uses variables, so it can't be edited here. Press the pencil to edit it.";
+      ? "Waiting for its variables. Press the pencil to edit."
+      : "This field uses variables. Press the pencil to edit it.";
     note.hidden = false;
 
     edit.classList.remove("is-hidden");
@@ -429,7 +413,7 @@
     const title = document.createElement("span");
     const strong = document.createElement("strong");
     strong.textContent = "Variables";
-    title.append(strong, " \u2014 click one to put it where the cursor is. It is filled in from the share code.");
+    title.append(strong, " \u2014 click a variable to insert it.");
     const close = document.createElement("button");
     close.type = "button";
     close.className = "var-close";
@@ -508,7 +492,7 @@
 
     const hintWrap = document.createElement("label");
     hintWrap.className = "edit-label hint-edit";
-    hintWrap.append("Explanation (shown while the field looks empty)");
+    hintWrap.append("Explanation (shown while empty)");
     const hint = document.createElement("input");
     hint.type = "text";
     hint.value = f.hint;
@@ -542,7 +526,7 @@
     });
     check.append(
       checkbox,
-      "Only show this line once all of its variables have a value (until then the field looks empty and its explanation is shown)"
+      "Hide field contents until all variables have a value"
     );
 
     for (const input of [prefix, hint]) {
@@ -592,7 +576,7 @@
     mode.className = "mode-select";
     mode.setAttribute("aria-label", "How this line is written");
     mode.title =
-      "Echo prints the line in the console when the cfg runs. Comment keeps it in the file as a // line. As typed writes it exactly as typed.";
+      "Echo prints the line in the console when the cfg runs.\nComment keeps it in the file as a // line.\nAs typed writes it exactly as typed.";
     for (const [optionValue, text] of MODE_OPTIONS) {
       const option = document.createElement("option");
       option.value = optionValue;
@@ -1101,7 +1085,7 @@
       }
     }
     if (chooser.mode === "import" && chooser.dropped) {
-      summary += ` ${chooser.dropped} in the file couldn't be used (unusable, duplicate or named ${Core.DEFAULT_PRESET_NAME}).`;
+      summary += ` ${chooser.dropped} in the file were skipped (unusable, duplicate or named ${Core.DEFAULT_PRESET_NAME}).`;
     }
     els.chooserSummary.textContent = summary;
     els.chooserConfirm.textContent = `${verb} ${chosen.length ? chosen.length : ""} selected`.replace("  ", " ");
@@ -1151,7 +1135,7 @@
       (merged.replaced ? ` (${merged.replaced} replaced)` : "") +
       ".";
     if (merged.skipped) message += ` ${merged.skipped} skipped because the list is full.`;
-    if (dropped) message += ` ${dropped} in the file couldn't be used.`;
+    if (dropped) message += ` ${dropped} in the file were skipped (unusable, duplicate or named ${Core.DEFAULT_PRESET_NAME}).`;
     setStatus(els.presetStatus, message, "ok");
     els.presetImportBtn.focus();
   }

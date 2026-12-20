@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const Core = require("./crosshair.js");
+const Core = require("../crosshair.js");
 
 const EXAMPLE_1080 = "CS2YzM7EJwGv3sYsU4qmobJcPLZhFjKhr5q4Wb99W5xkPG";
 const EXAMPLE_2880 = "CSpaXv3qwO6AH2YteNLU7sPU4StvHNSjdBVG5e2SVzHKKb";
@@ -384,57 +384,16 @@ test("the code and resolution lines can be deleted, and nothing brings them back
   assert.equal(text, `Code: ${EXAMPLE_1080}`, "a new field is written as typed, with the variable filled in");
 });
 
-test("fields saved before variables existed have their code and resolution lines converted", () => {
-  const out = Core.sanitizeFields([
-    { id: "code", prefix: "Share code: ", hint: "Paste a share code above", mode: "comment", locked: false, value: "", omitted: true },
-    { id: "resolution", prefix: "Res: ", hint: "e.g. 1920x1080", mode: "echo", locked: false, value: "5120x2880" },
-    { id: "plain", prefix: "", hint: "", mode: "raw", locked: false, value: "x" },
-  ]);
-  const by = (id) => out.find((f) => f.id === id);
-  assert.deepEqual(
-    { prefix: by("code").prefix, value: by("code").value, mode: by("code").mode, locked: by("code").locked, wait: by("code").waitForVars, omitted: by("code").omitted },
-    { prefix: "Share code: ", value: "$Code$", mode: "comment", locked: true, wait: true, omitted: true },
-    "code line: own prefix, mode and omitted state kept, text becomes $Code$"
-  );
-  assert.deepEqual(
-    { value: by("resolution").value, wait: by("resolution").waitForVars, locked: by("resolution").locked, hint: by("resolution").hint, prefix: by("resolution").prefix },
-    { value: "5120x$Height$", wait: true, locked: true, hint: "Fills in from the share code", prefix: "Res: " },
-    "resolution: the width is kept, the height now comes from the code"
-  );
-  assert.equal(by("plain").waitForVars, false, "other fields just get the default");
-
-  const empty = Core.sanitizeFields([{ id: "resolution", value: "" }, { id: "code" }]);
-  assert.equal(empty[0].value, "x$Height$");
-  assert.equal(empty[1].value, "$Code$");
-  assert.equal(Core.sanitizeFields([{ id: "resolution", value: "x1080" }])[0].value, "x$Height$");
-  const free = Core.sanitizeFields([{ id: "resolution", value: "4:3 stretched" }])[0];
-  assert.deepEqual([free.value, free.waitForVars], ["4:3 stretched", false], "free text is kept as it was");
-
-  // data that already has waitForVars is taken as it is
-  const current = Core.sanitizeFields([{ id: "code", prefix: "Code: ", hint: "h", mode: "echo", locked: false, waitForVars: false, value: "my own text" }])[0];
-  assert.deepEqual([current.value, current.locked, current.waitForVars], ["my own text", false, false]);
-});
-
 test("newField is a locked, as-typed field", () => {
   const f = Core.newField("c1");
   assert.deepEqual({ ...f, hint: "" }, { id: "c1", prefix: "", hint: "", mode: "raw", locked: true, waitForVars: false, omitted: false, value: "" });
   assert.ok(f.hint.length > 0);
 });
 
-test("the removed send mode in saved data becomes a say_team prefix with the text as typed", () => {
-  const out = Core.sanitizeFields([
-    { id: "say_team", prefix: "", mode: "send", value: "hello" },
-    { id: "custom", prefix: "[T] ", mode: "send", value: "hi" },
-    { id: "already", prefix: "say_team ", mode: "send", value: "x" },
-    { id: "kept", prefix: "Lineup: ", mode: "echo", value: "y" },
-  ]);
-  const by = (id) => out.find((f) => f.id === id);
-  assert.deepEqual({ prefix: by("say_team").prefix, mode: by("say_team").mode }, { prefix: "say_team ", mode: "raw" });
-  assert.deepEqual({ prefix: by("custom").prefix, mode: by("custom").mode }, { prefix: "say_team [T] ", mode: "raw" });
-  assert.deepEqual({ prefix: by("already").prefix, mode: by("already").mode }, { prefix: "say_team ", mode: "raw" }, "no double prefix");
-  assert.deepEqual({ prefix: by("kept").prefix, mode: by("kept").mode }, { prefix: "Lineup: ", mode: "echo" }, "other fields untouched");
+test("there are three modes, and say_team is an ordinary as-typed field", () => {
   assert.deepEqual(Core.MODES, ["echo", "comment", "raw"]);
-  assert.equal(Core.generateCfgText({ fields: [by("say_team")] }), "say_team hello");
+  const sayTeam = Core.defaultFields().find((f) => f.id === "say_team");
+  assert.equal(Core.generateCfgText({ fields: [{ ...sayTeam, value: "hello" }] }), "say_team hello");
 });
 
 test("moveField and moveAmongVisible reorder without mutating", () => {
@@ -476,7 +435,6 @@ test("generateCfgText: every mode, prefixes, omitted fields, cl_ commands last",
     field("h", { value: "hidden", omitted: true }),
     field("name", { prefix: "Crosshair: ", value: "mirage.cfg" }),
     field("i", { mode: "weird", value: "unknown mode falls back to echo" }),
-    field("j", { mode: "send", value: "the old send mode is not a mode any more" }),
   ];
   assert.deepEqual(Core.generateCfgText({ fields, conVars: ["cl_a 1", "cl_b 2"] }).split("\n"), [
     "say_team hi",
@@ -486,7 +444,6 @@ test("generateCfgText: every mode, prefixes, omitted fields, cl_ commands last",
     "// credit",
     'echoln "Crosshair: mirage"',
     'echoln "unknown mode falls back to echo"',
-    'echoln "the old send mode is not a mode any more"',
     "cl_a 1",
     "cl_b 2",
   ]);
@@ -626,48 +583,6 @@ test("sanitizePresets drops broken and duplicate entries and cleans the data", (
   assert.deepEqual(Core.sanitizePresets("nope"), []);
 });
 
-test("saved data from the previous version is converted to fields", () => {
-  const old = {
-    order: ["c1", "code", "name", "blank_top", "say_team", "resolution", "setpos", "lineup", "howto", "bogus"],
-    omitted: ["lineup", "c2"],
-    prefixes: { code: "Share code: ", name: "" },
-    modes: { code: "comment", resolution: "omit" },
-    custom: [{ id: "c1", text: "// Config by me" }, { id: "blank_top", text: 'echoln "       "' }, { id: "c2", text: "gone?" }],
-    values: { name: "mirage", howto: "jump" },
-  };
-  const fields = Core.fieldsFromPreviousVersion(old);
-  const by = (id) => fields.find((f) => f.id === id);
-  assert.deepEqual(fields.map((f) => f.id).slice(0, 4), ["c1", "code", "name", "blank_top"]);
-  assert.deepEqual(
-    { prefix: by("c1").prefix, mode: by("c1").mode, locked: by("c1").locked, value: by("c1").value },
-    { prefix: "", mode: "raw", locked: true, value: "// Config by me" },
-    "custom lines become locked as-typed fields"
-  );
-  assert.equal(by("blank_top").hint, "", "the blank lines keep their (empty) explanation");
-  assert.equal(by("code").prefix, "Share code: ");
-  assert.equal(by("code").mode, "comment");
-  assert.deepEqual([by("code").value, by("code").waitForVars], ["$Code$", true], "the code line now uses the variable");
-  assert.deepEqual([by("resolution").value, by("resolution").waitForVars], ["x$Height$", true], "and so does the resolution line");
-  assert.equal(by("name").prefix, "", "an emptied prefix stays empty");
-  assert.equal(by("resolution").mode, "echo", "the old 'omit' mode is not a mode any more");
-  assert.deepEqual(
-    { prefix: by("say_team").prefix, mode: by("say_team").mode },
-    { prefix: "say_team ", mode: "raw" },
-    "say_team, which used to be sent as a command, is now just a prefix"
-  );
-  assert.equal(by("lineup").omitted, true);
-  assert.equal(by("c2").omitted, true);
-  assert.equal(by("name").value, "mirage");
-  assert.equal(by("howto").value, "jump");
-  assert.equal(by("name").locked, false);
-
-  // old presets are converted the same way, whatever they hold
-  const presets = Core.sanitizePresets([{ name: "Old", data: old }, { name: "Sparse", data: { values: { name: "n" } } }]);
-  assert.deepEqual(presets.map((p) => p.name), ["Old", "Sparse"]);
-  assert.equal(presets[1].data.fields.find((f) => f.id === "name").value, "n");
-  assert.equal(presets[0].data.fields.find((f) => f.id === "code").prefix, "Share code: ");
-});
-
 test("presets file: export, import, merge", () => {
   let list = [];
   list = Core.upsertPreset(list, "Smokes", presetData("a"));
@@ -675,8 +590,8 @@ test("presets file: export, import, merge", () => {
 
   const text = Core.presetsToJson(list);
   const file = JSON.parse(text);
-  assert.equal(file.type, "cs2-crosshair-extractor-presets");
-  assert.equal(file.version, 2);
+  assert.deepEqual(Object.keys(file), ["type", "presets"], "just a type and the presets, no version");
+  assert.equal(file.type, "cs2-crosshair-cfg-generator-presets");
   assert.equal(file.presets.length, 2);
   assert.equal(text.includes("CSpaXv3q"), false, "no share code in the file");
 
@@ -684,23 +599,30 @@ test("presets file: export, import, merge", () => {
   assert.deepEqual(back.presets, list);
   assert.equal(back.dropped, 0);
 
-  // other shapes
-  assert.equal(Core.parsePresetsFile(JSON.stringify(list)).presets.length, 2, "plain list");
-  assert.equal(Core.parsePresetsFile(JSON.stringify(list[0])).presets.length, 1, "single preset");
-  const mixed = Core.parsePresetsFile(JSON.stringify({ presets: [list[0], { name: "Default", data: presetData() }, { name: "bad", data: 5 }] }));
+  // entries that can't be used are left out and counted
+  const wrap = (presets) => JSON.stringify({ type: "cs2-crosshair-cfg-generator-presets", presets });
+  const mixed = Core.parsePresetsFile(wrap([list[0], { name: "Default", data: presetData() }, { name: "bad", data: 5 }]));
   assert.deepEqual(mixed.presets.map((p) => p.name), ["Smokes"]);
   assert.equal(mixed.dropped, 2);
 
-  // more than the 30 a list can hold: all valid ones are returned, merge applies the cap
+  // more than the 30 a list can hold: every valid one is returned, merge applies the limit
   const lots = Array.from({ length: 45 }, (_, i) => ({ name: "p" + i, data: presetData() }));
-  assert.equal(Core.parsePresetsFile(JSON.stringify(lots)).presets.length, 45);
-  assert.equal(Core.parsePresetsFile(JSON.stringify(lots)).dropped, 0);
+  assert.equal(Core.parsePresetsFile(wrap(lots)).presets.length, 45);
+  assert.equal(Core.parsePresetsFile(wrap(lots)).dropped, 0);
+  assert.equal(Core.sanitizePresets(lots).length, Core.MAX_PRESETS, "but a saved list is limited");
 
-  // bad files
+  // only the format Export writes is accepted
+  assert.match(Core.parsePresetsFile(JSON.stringify(list)).error, /isn't a presets file from this tool/, "a bare list");
+  assert.match(Core.parsePresetsFile(JSON.stringify(list[0])).error, /isn't a presets file from this tool/, "a single preset");
+  assert.match(Core.parsePresetsFile(JSON.stringify({ presets: list })).error, /isn't a presets file from this tool/, "no type");
+  assert.match(Core.parsePresetsFile(JSON.stringify({ type: "something-else", presets: list })).error, /isn't a presets file from this tool/, "another tool's type");
+  assert.match(Core.parsePresetsFile('{"name": "package", "version": "1.0.0"}').error, /isn't a presets file from this tool/, "unrelated JSON");
+  assert.match(Core.parsePresetsFile('"text"').error, /isn't a presets file from this tool/);
+  assert.match(Core.parsePresetsFile("null").error, /isn't a presets file from this tool/);
   assert.match(Core.parsePresetsFile("{not json").error, /isn't valid JSON/);
-  assert.match(Core.parsePresetsFile('{"hello": 1}').error, /doesn't contain any presets/);
-  assert.match(Core.parsePresetsFile('{"presets": []}').error, /usable presets/);
-  assert.match(Core.parsePresetsFile('"text"').error, /doesn't contain any presets/);
+  assert.match(Core.parsePresetsFile('{"type": "cs2-crosshair-cfg-generator-presets"}').error, /doesn't contain any presets/);
+  assert.match(Core.parsePresetsFile(wrap([])).error, /usable presets/);
+  assert.match(Core.parsePresetsFile(wrap([{ name: "Default", data: presetData() }])).error, /usable presets/);
 
   // merge: replaces by name, adds new ones, skips when full
   const merged = Core.mergePresets(

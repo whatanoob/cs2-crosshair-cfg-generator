@@ -146,11 +146,6 @@ input.input-invalid {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-.readonly-input {
-  color: var(--accent);
-  background: #0b0f14;
-}
-
 .hint {
   margin: 0;
   font-size: 0.8rem;
@@ -530,11 +525,6 @@ input.input-invalid {
   white-space: nowrap;
 }
 
-.omitted-label.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  white-space: pre;
-}
-
 .omitted-item button {
   padding: 2px 9px;
   font-size: 0.74rem;
@@ -617,8 +607,7 @@ input.input-invalid {
   overflow-x: auto;
 }
 
-.save-section,
-.exec-section {
+.save-section {
   display: flex;
   flex-direction: column;
   gap: 8px;

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CS2 Crosshair Extractor</title>
+  <title>CS2 Crosshair CFG Generator</title>
   <link rel="icon" href="./images/favicon.ico" sizes="any">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -11,7 +11,7 @@
   <div class="page">
     <header class="header">
       <div>
-        <h1>CS2 Crosshair Extractor</h1>
+        <h1>CS2 Crosshair CFG Generator</h1>
         <p class="subtitle">
           Decode a CS2 crosshair share code (<code>CS...</code>) into a ready-to-use <code>.cfg</code> file with optional lineup metadata.
         </p>
@@ -47,7 +47,7 @@
         <fieldset class="info-fieldset">
           <legend>Crosshair Info Fields <span class="optional-tag">(Optional)</span></legend>
           <p class="hint">
-            These lines go at the top of the file, above the <code>cl_</code> commands. Drag a row by its handle (or focus it and press the up/down arrow keys) to reorder. The dropdown sets how a line is written, the lock keeps a line when you clear fields or reload the page, the pencil edits a line (its text, prefix and explanation, and variables such as <code>$Height$</code>), and ✕ leaves it out. Everything here is remembered in this browser.
+            These lines go at the top of the file, above the <code>cl_</code> commands. Drag to reorder.
           </p>
 
           <div class="fields-toolbar">
@@ -61,7 +61,7 @@
               <input id="preset-name" type="text" maxlength="40" placeholder="Preset name" autocomplete="off" spellcheck="false" aria-label="Preset name">
               <button type="button" id="preset-save-btn" class="primary-btn small-btn">Save current</button>
             </div>
-            <p class="hint">Saves the layout, prefixes, explanations, modes, locks and everything filled in (not the share code). Saving under an existing name replaces it. <strong>Default</strong> is built in and puts everything back as it was when you first opened the tool.</p>
+            <p class="hint">Saves everything except the share code. Same name replaces. <strong>Default</strong> restores the original setup.</p>
             <ul id="preset-list" class="preset-list" aria-label="Presets"></ul>
             <div class="preset-files">
               <button type="button" id="preset-export-btn" class="secondary-btn small-btn">Export presets</button>
@@ -124,7 +124,7 @@
         <div class="save-section">
           <label class="check-row" for="sanitize-name">
             <input type="checkbox" id="sanitize-name" checked>
-            <span>Clean up the file name <span class="check-detail">(spaces become <code>_</code>, special characters are removed, so it is safe in binds and aliases)</span></span>
+            <span>Clean up the file name <span class="check-detail">(better for use in binds and aliases)</span></span>
           </label>
           <p id="filename-preview" class="hint" aria-live="polite"></p>
           <div class="save-row">

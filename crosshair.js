@@ -264,11 +264,6 @@
    * Validates a saved list of fields. Invalid entries are dropped and missing
    * properties fall back to the default for that field (or to sensible values
    * for user-added ones).
-   *
-   * Fields saved by earlier versions have no waitForVars property. In those, the
-   * separate code and resolution fields become ordinary fields using variables:
-   * the code line is "$Code$", and a resolution like "5120x2880" becomes
-   * "5120x$Height$" (the width is kept, the height now comes from the code).
    */
   function sanitizeFields(list) {
     const defaults = new Map(DEFAULT_FIELD_SPECS.map((spec) => [spec.id, spec]));
@@ -280,40 +275,16 @@
       seen.add(item.id);
       const d = defaults.get(item.id);
 
-      let prefix = typeof item.prefix === "string" ? item.prefix.slice(0, MAX_PREFIX) : d ? d.prefix : "";
-      let hint = typeof item.hint === "string" ? item.hint.slice(0, MAX_HINT) : d ? d.hint : NEW_FIELD_HINT;
-      let mode = MODES.includes(item.mode) ? item.mode : d ? d.mode : "raw";
-      let locked = typeof item.locked === "boolean" ? item.locked : d ? d.locked : true;
-      let waitForVars = typeof item.waitForVars === "boolean" ? item.waitForVars : d ? d.waitForVars : false;
-      let value = typeof item.value === "string" ? item.value.slice(0, MAX_VALUE) : d ? d.value : "";
-
-      if (item.mode === "send") {
-        // An earlier version had a "send" mode that wrapped the text in say_team "...".
-        // It is now just a prefix with the text written as typed.
-        mode = "raw";
-        if (!/^say_team\s/.test(prefix)) prefix = (SAY_TEAM_PREFIX + prefix).slice(0, MAX_PREFIX);
-      }
-
-      if (typeof item.waitForVars !== "boolean" && (item.id === "code" || item.id === "resolution")) {
-        if (item.id === "code") {
-          value = "$Code$";
-          waitForVars = true;
-          locked = true;
-        } else {
-          const typed = typeof item.value === "string" ? item.value.trim() : "";
-          const width = typed.match(/^(\d*)x\d*$/i);
-          if (!typed || width) {
-            value = `${width ? width[1] : ""}x$Height$`;
-            waitForVars = true;
-            locked = true;
-          } else {
-            waitForVars = false; // free text such as "4:3 stretched": no variables, nothing to wait for
-          }
-        }
-        if (hint === "e.g. 1920x1080") hint = d.hint;
-      }
-
-      out.push({ id: item.id, prefix, hint, mode, locked, waitForVars, omitted: item.omitted === true, value });
+      out.push({
+        id: item.id,
+        prefix: typeof item.prefix === "string" ? item.prefix.slice(0, MAX_PREFIX) : d ? d.prefix : "",
+        hint: typeof item.hint === "string" ? item.hint.slice(0, MAX_HINT) : d ? d.hint : NEW_FIELD_HINT,
+        mode: MODES.includes(item.mode) ? item.mode : d ? d.mode : "raw",
+        locked: typeof item.locked === "boolean" ? item.locked : d ? d.locked : true,
+        waitForVars: typeof item.waitForVars === "boolean" ? item.waitForVars : d ? d.waitForVars : false,
+        omitted: item.omitted === true,
+        value: typeof item.value === "string" ? item.value.slice(0, MAX_VALUE) : d ? d.value : "",
+      });
       if (out.length >= MAX_FIELDS) break;
     }
     return out;
@@ -463,69 +434,12 @@
   const DEFAULT_PRESET_NAME = "Default";
   const MAX_PRESETS = 30;
   const MAX_PRESET_NAME = 40;
-  const PRESET_FILE_TYPE = "cs2-crosshair-extractor-presets";
-  const MAX_IMPORT_ENTRIES = 500;
+  const PRESET_FILE_TYPE = "cs2-crosshair-cfg-generator-presets";
 
-  /**
-   * Converts the saved layout of the previous version of this tool (separate
-   * built-in and custom lines) into the unified list of fields.
-   */
-  function fieldsFromPreviousVersion(data) {
-    const builtIn = ["say_team", "name", "code", "resolution", "setpos", "lineup", "howto"];
-    const d = data && typeof data === "object" ? data : {};
-
-    const custom = new Map();
-    for (const c of Array.isArray(d.custom) ? d.custom : []) {
-      if (c && typeof c.id === "string" && /^[\w-]{1,40}$/.test(c.id) && !builtIn.includes(c.id) && !custom.has(c.id)) {
-        custom.set(c.id, typeof c.text === "string" ? c.text : "");
-      }
-    }
-
-    const valid = new Set([...builtIn, ...custom.keys()]);
-    const order = [];
-    const seen = new Set();
-    for (const id of Array.isArray(d.order) ? d.order : []) {
-      if (typeof id === "string" && valid.has(id) && !seen.has(id)) {
-        seen.add(id);
-        order.push(id);
-      }
-    }
-    for (const id of valid) if (!seen.has(id)) order.push(id);
-
-    const omitted = new Set(Array.isArray(d.omitted) ? d.omitted : []);
-    const specs = new Map(DEFAULT_FIELD_SPECS.map((spec) => [spec.id, spec]));
-
-    const fields = order.map((id) => {
-      const spec = specs.get(id);
-      if (custom.has(id)) {
-        return {
-          id,
-          prefix: "",
-          hint: spec ? spec.hint : NEW_FIELD_HINT,
-          mode: "raw",
-          locked: true,
-          omitted: omitted.has(id),
-          value: custom.get(id),
-        };
-      }
-      let prefix = d.prefixes && typeof d.prefixes[id] === "string" ? d.prefixes[id] : spec.prefix;
-      let mode = d.modes && d.modes[id] === "comment" ? "comment" : spec.mode;
-      if (id === "say_team") {
-        // It used to be sent with say_team "..." (or commented out as that command).
-        if (!/^say_team\s/.test(prefix)) prefix = SAY_TEAM_PREFIX + prefix;
-      }
-      const value = d.values && typeof d.values[id] === "string" ? d.values[id] : "";
-      return { id, prefix, hint: spec.hint, mode, locked: false, omitted: omitted.has(id), value };
-    });
-    return sanitizeFields(fields);
-  }
-
-  /** Validates the data of a preset ({ fields }). Older saved shapes are converted. */
+  /** Validates the data of a preset ({ fields }); null if it has none. */
   function normalizePresetData(data) {
-    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-    return {
-      fields: Array.isArray(data.fields) ? sanitizeFields(data.fields) : fieldsFromPreviousVersion(data),
-    };
+    if (!data || typeof data !== "object" || !Array.isArray(data.fields)) return null;
+    return { fields: sanitizeFields(data.fields) };
   }
 
   function presetKey(name) {
@@ -542,8 +456,8 @@
     return { name: DEFAULT_PRESET_NAME, data: { fields: defaultFields() } };
   }
 
-  /** Validates a list of presets: [{ name, data }], unique names, limited size. */
-  function sanitizePresets(list, limit = MAX_PRESETS) {
+  /** Drops unusable presets and repeated names: [{ name, data }]. No size limit. */
+  function cleanPresets(list) {
     if (!Array.isArray(list)) return [];
     const seen = new Set();
     const out = [];
@@ -554,9 +468,13 @@
       if (!name || !data || isReservedPresetName(name) || seen.has(presetKey(name))) continue;
       seen.add(presetKey(name));
       out.push({ name, data });
-      if (out.length >= limit) break;
     }
     return out;
+  }
+
+  /** Validates a saved list of presets: cleaned up and limited to MAX_PRESETS. */
+  function sanitizePresets(list) {
+    return cleanPresets(list).slice(0, MAX_PRESETS);
   }
 
   /**
@@ -610,16 +528,15 @@
   /** The text of a presets file, for saving. */
   function presetsToJson(presets) {
     return JSON.stringify(
-      { type: PRESET_FILE_TYPE, version: 2, presets: sanitizePresets(presets) },
+      { type: PRESET_FILE_TYPE, presets: sanitizePresets(presets) },
       null,
       2
     );
   }
 
   /**
-   * Reads the text of a presets file: { presets, dropped } or { error }.
-   * Accepts the format written by presetsToJson, a plain list of presets, or a
-   * single preset. dropped counts entries that were unusable.
+   * Reads the text of a presets file written by presetsToJson:
+   * { presets, dropped } or { error }. dropped counts entries that were unusable.
    */
   function parsePresetsFile(text) {
     let parsed;
@@ -628,17 +545,15 @@
     } catch {
       return { error: "That file isn't valid JSON, so it can't be a presets file." };
     }
-    let list = null;
-    if (Array.isArray(parsed)) list = parsed;
-    else if (parsed && Array.isArray(parsed.presets)) list = parsed.presets;
-    else if (parsed && typeof parsed.name === "string" && parsed.data) list = [parsed];
-    if (!list) return { error: "That file doesn't contain any presets." };
+    if (!parsed || typeof parsed !== "object" || parsed.type !== PRESET_FILE_TYPE) {
+      return { error: "That file isn't a presets file from this tool." };
+    }
+    if (!Array.isArray(parsed.presets)) return { error: "That file doesn't contain any presets." };
 
-    // No cap of 30 here: mergePresets applies it, and reports what it skipped.
-    list = list.slice(0, MAX_IMPORT_ENTRIES);
-    const presets = sanitizePresets(list, MAX_IMPORT_ENTRIES);
+    // Not limited to 30 here: mergePresets applies that, and reports what it skipped.
+    const presets = cleanPresets(parsed.presets);
     if (presets.length === 0) return { error: "That file doesn't contain any usable presets." };
-    return { presets, dropped: list.length - presets.length };
+    return { presets, dropped: parsed.presets.length - presets.length };
   }
 
   const api = {
@@ -666,10 +581,7 @@
     moveAmongVisible,
     clearUnlocked,
     generateCfgText,
-    sanitizeFileBase,
     cfgFileName,
-    fieldsFromPreviousVersion,
-    normalizePresetData,
     isReservedPresetName,
     defaultPreset,
     sanitizePresets,
