@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CS2 Crosshair CFG Generator</title>
+  <title>CS2 Crosshair Extractor</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <div class="page">
     <header class="header">
       <div>
-        <h1>CS2 Crosshair CFG Generator</h1>
+        <h1>CS2 Crosshair Extractor</h1>
         <p class="subtitle">
           Decode a CS2 crosshair share code (<code>CS...</code>) into a ready-to-use <code>.cfg</code> file with optional lineup metadata.
         </p>
@@ -67,7 +67,23 @@
               <button type="button" id="preset-import-btn" class="secondary-btn small-btn">Import presets…</button>
               <input type="file" id="preset-file" accept=".json,application/json" hidden>
             </div>
-            <p class="hint">Presets are stored in this browser. Export them to a file to back them up or to use them on another device.</p>
+            <p class="hint">Presets are stored in this browser. Export them to a file to back them up or to use them on another device. You choose which ones to export, and which ones to import from a file.</p>
+
+            <div id="preset-chooser" class="preset-chooser" role="group" aria-labelledby="chooser-title" hidden>
+              <div class="chooser-head">
+                <strong id="chooser-title"></strong>
+                <span class="chooser-pick">
+                  <button type="button" id="chooser-all" class="link-btn">Select all</button>
+                  <button type="button" id="chooser-none" class="link-btn">Select none</button>
+                </span>
+              </div>
+              <ul id="chooser-list" class="chooser-list"></ul>
+              <p id="chooser-summary" class="hint" aria-live="polite"></p>
+              <div class="chooser-actions">
+                <button type="button" id="chooser-confirm" class="primary-btn small-btn"></button>
+                <button type="button" id="chooser-cancel" class="secondary-btn small-btn">Cancel</button>
+              </div>
+            </div>
           </div>
 
           <ol id="fields-list" class="fields-list" aria-label="Lines in the file, in order"></ol>

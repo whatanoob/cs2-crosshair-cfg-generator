@@ -22,6 +22,14 @@
     presetImportBtn: $("preset-import-btn"),
     presetFile: $("preset-file"),
     presetStatus: $("preset-status"),
+    chooser: $("preset-chooser"),
+    chooserTitle: $("chooser-title"),
+    chooserList: $("chooser-list"),
+    chooserSummary: $("chooser-summary"),
+    chooserConfirm: $("chooser-confirm"),
+    chooserCancel: $("chooser-cancel"),
+    chooserAll: $("chooser-all"),
+    chooserNone: $("chooser-none"),
     preview: $("cfg-preview"),
     editedBadge: $("edited-badge"),
     resetPreviewBtn: $("reset-preview-btn"),
@@ -112,6 +120,7 @@
     editing: new Set(), // ids of fields whose editor is open
     varsOpen: new Set(), // ids of fields whose variables box is open
     noteTimers: new Map(),
+    chooser: null, // { mode: "export" | "import", items: [{ preset, checked }], dropped }
   };
 
   function setStatus(el, text, tone) {
@@ -887,6 +896,7 @@
 
   // --- Presets ---
   function setPresetsOpen(open) {
+    if (!open) closeChooser();
     els.presetsPanel.hidden = !open;
     els.presetsToggle.setAttribute("aria-expanded", String(open));
     els.presetsToggle.textContent = open ? "Presets ▴" : "Presets ▾";
@@ -1007,20 +1017,157 @@
     return `${n} ${word}${n === 1 ? "" : "s"}`;
   }
 
-  async function exportPresets() {
-    if (prefs.presets.length === 0) return;
-    const saved = await saveTextFile({
-      content: Core.presetsToJson(prefs.presets),
-      fileName: "cs2-crosshair-presets.json",
-      description: "Crosshair presets",
-      mime: "application/json",
-      extension: ".json",
+  // --- Choosing which presets to export or import ---
+  function sortedByName(list) {
+    return [...list].sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
+  }
+
+  function chosenPresets() {
+    return state.chooser ? state.chooser.items.filter((i) => i.checked).map((i) => i.preset) : [];
+  }
+
+  function openChooser(mode, presets, dropped = 0) {
+    state.chooser = {
+      mode,
+      dropped,
+      items: sortedByName(presets).map((preset) => ({ preset, checked: true })),
+    };
+    els.chooserTitle.textContent =
+      mode === "export" ? "Choose the presets to export" : "Choose the presets to import";
+    renderChooser();
+    els.chooser.hidden = false;
+    const first = els.chooserList.querySelector("input");
+    if (first) first.focus();
+  }
+
+  function closeChooser() {
+    state.chooser = null;
+    els.chooser.hidden = true;
+    els.chooserList.textContent = "";
+  }
+
+  function renderChooser() {
+    const chooser = state.chooser;
+    if (!chooser) return;
+    els.chooserList.textContent = "";
+    chooser.items.forEach((item, index) => {
+      const li = document.createElement("li");
+      li.className = "chooser-item";
+      li.dataset.name = item.preset.name;
+
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = item.checked;
+      box.addEventListener("change", () => {
+        chooser.items[index].checked = box.checked;
+        updateChooserSummary();
+      });
+      const name = document.createElement("span");
+      name.className = "chooser-name";
+      name.textContent = item.preset.name;
+      name.title = item.preset.name;
+      label.append(box, name);
+      li.appendChild(label);
+
+      if (chooser.mode === "import") {
+        const replaces = Boolean(Core.findPreset(prefs.presets, item.preset.name));
+        const tag = document.createElement("span");
+        tag.className = "chooser-tag" + (replaces ? " is-replace" : "");
+        tag.textContent = replaces ? "replaces yours" : "new";
+        li.appendChild(tag);
+      }
+      els.chooserList.appendChild(li);
     });
-    if (saved.result === "cancelled") {
-      setStatus(els.presetStatus, "", null);
-    } else {
-      setStatus(els.presetStatus, `Exported ${plural(prefs.presets.length, "preset")}.`, "ok");
+    updateChooserSummary();
+  }
+
+  function updateChooserSummary() {
+    const chooser = state.chooser;
+    if (!chooser) return;
+    const chosen = chosenPresets();
+    const total = chooser.items.length;
+    const verb = chooser.mode === "export" ? "Export" : "Import";
+
+    let summary = `${chosen.length} of ${total} selected.`;
+    if (chooser.mode === "import" && chosen.length > 0) {
+      const merged = Core.mergePresets(prefs.presets, chosen);
+      const parts = [];
+      if (merged.added) parts.push(`${merged.added} new`);
+      if (merged.replaced) parts.push(`${merged.replaced} will replace one of yours`);
+      summary += ` ${parts.join(", ")}.`;
+      if (merged.skipped) {
+        summary += ` ${merged.skipped} won't fit: you can keep up to ${Core.MAX_PRESETS} presets.`;
+      }
     }
+    if (chooser.mode === "import" && chooser.dropped) {
+      summary += ` ${chooser.dropped} in the file couldn't be used (unusable, duplicate or named ${Core.DEFAULT_PRESET_NAME}).`;
+    }
+    els.chooserSummary.textContent = summary;
+    els.chooserConfirm.textContent = `${verb} ${chosen.length ? chosen.length : ""} selected`.replace("  ", " ");
+    els.chooserConfirm.disabled = chosen.length === 0;
+  }
+
+  function setAllChosen(checked) {
+    if (!state.chooser) return;
+    state.chooser.items.forEach((item) => {
+      item.checked = checked;
+    });
+    renderChooser();
+  }
+
+  async function confirmChooser() {
+    const chooser = state.chooser;
+    const chosen = chosenPresets();
+    if (!chooser || chosen.length === 0) return;
+
+    if (chooser.mode === "export") {
+      const saved = await saveTextFile({
+        content: Core.presetsToJson(chosen),
+        fileName: "cs2-crosshair-presets.json",
+        description: "Crosshair presets",
+        mime: "application/json",
+        extension: ".json",
+      });
+      if (saved.result === "cancelled") {
+        setStatus(els.presetStatus, "", null); // the choice stays open to try again
+        return;
+      }
+      closeChooser();
+      setStatus(els.presetStatus, `Exported ${plural(chosen.length, "preset")}.`, "ok");
+      els.presetExportBtn.focus();
+      return;
+    }
+
+    const merged = Core.mergePresets(prefs.presets, chosen);
+    prefs.presets = merged.presets;
+    savePrefs();
+    renderPresets();
+    const dropped = chooser.dropped;
+    closeChooser();
+
+    let message =
+      `Imported ${plural(merged.added + merged.replaced, "preset")}` +
+      (merged.replaced ? ` (${merged.replaced} replaced)` : "") +
+      ".";
+    if (merged.skipped) message += ` ${merged.skipped} skipped because the list is full.`;
+    if (dropped) message += ` ${dropped} in the file couldn't be used.`;
+    setStatus(els.presetStatus, message, "ok");
+    els.presetImportBtn.focus();
+  }
+
+  function cancelChooser() {
+    if (!state.chooser) return;
+    const mode = state.chooser.mode;
+    closeChooser();
+    setStatus(els.presetStatus, "", null);
+    (mode === "export" ? els.presetExportBtn : els.presetImportBtn).focus();
+  }
+
+  function exportPresets() {
+    if (prefs.presets.length === 0) return;
+    setStatus(els.presetStatus, "", null);
+    openChooser("export", prefs.presets);
   }
 
   function readFileText(file) {
@@ -1034,6 +1181,8 @@
 
   async function importPresets(file) {
     const MAX_BYTES = 2 * 1024 * 1024;
+    closeChooser();
+    setStatus(els.presetStatus, "", null);
     if (file.size > MAX_BYTES) {
       setStatus(els.presetStatus, "That file is too large to be a presets file.", "error");
       return;
@@ -1051,23 +1200,8 @@
       setStatus(els.presetStatus, parsed.error, "error");
       return;
     }
-
-    const merged = Core.mergePresets(prefs.presets, parsed.presets);
-    prefs.presets = merged.presets;
-    savePrefs();
-    renderPresets();
-
-    let message =
-      `Imported ${plural(merged.added + merged.replaced, "preset")}` +
-      (merged.replaced ? ` (${merged.replaced} replaced)` : "") +
-      ".";
-    if (parsed.dropped) {
-      message += ` ${parsed.dropped} skipped as unusable, duplicate or named ${Core.DEFAULT_PRESET_NAME}.`;
-    }
-    if (merged.skipped) {
-      message += ` ${merged.skipped} skipped because the list is full.`;
-    }
-    setStatus(els.presetStatus, message, "ok");
+    // Nothing changes until the user picks which of these to import.
+    openChooser("import", parsed.presets, parsed.dropped);
   }
 
   // --- Share code ---
@@ -1136,6 +1270,16 @@
     }
   });
   els.presetExportBtn.addEventListener("click", exportPresets);
+  els.chooserConfirm.addEventListener("click", confirmChooser);
+  els.chooserCancel.addEventListener("click", cancelChooser);
+  els.chooserAll.addEventListener("click", () => setAllChosen(true));
+  els.chooserNone.addEventListener("click", () => setAllChosen(false));
+  els.chooser.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelChooser();
+    }
+  });
   els.presetImportBtn.addEventListener("click", () => els.presetFile.click());
   els.presetFile.addEventListener("change", async () => {
     const file = els.presetFile.files && els.presetFile.files[0];
