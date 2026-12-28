@@ -8,6 +8,8 @@
     shareCode: $("share-code"),
     clearCodeBtn: $("clear-code-btn"),
     codeStatus: $("code-status"),
+    targetHeight: $("target-height"),
+    targetStatus: $("target-status"),
     fieldsList: $("fields-list"),
     addCustomBtn: $("add-custom-btn"),
     clearFieldsBtn: $("clear-fields-btn"),
@@ -38,6 +40,30 @@
     filenamePreview: $("filename-preview"),
     downloadBtn: $("download-btn"),
     saveStatus: $("save-status"),
+    batchOpenBtn: $("batch-open-btn"),
+    batchDialog: $("batch-dialog"),
+    batchCount: $("batch-count"),
+    batchClose: $("batch-close"),
+    batchAddBtn: $("batch-add-btn"),
+    batchFile: $("batch-file"),
+    batchTarget: $("batch-target"),
+    batchTargetStatus: $("batch-target-status"),
+    batchViewBtns: document.querySelectorAll("#batch-dialog [data-view]"),
+    batchRowBtns: document.querySelectorAll("#batch-dialog [data-rows]"),
+    batchGridTools: $("batch-grid-tools"),
+    batchExpandAll: $("batch-expand-all"),
+    batchCollapseAll: $("batch-collapse-all"),
+    batchNotice: $("batch-notice"),
+    batchBody: $("batch-body"),
+    batchEmpty: $("batch-empty"),
+    batchChoose: $("batch-choose"),
+    batchView: $("batch-view"),
+    batchSelectAll: $("batch-select-all"),
+    batchSelectNone: $("batch-select-none"),
+    batchSelectedCount: $("batch-selected-count"),
+    batchSaveStatus: $("batch-save-status"),
+    batchRemoveBtn: $("batch-remove-btn"),
+    batchSaveBtn: $("batch-save-btn"),
   };
 
   const MODE_OPTIONS = [
@@ -76,6 +102,10 @@
       fields: Array.isArray(stored.fields) ? Core.sanitizeFields(stored.fields) : Core.defaultFields(),
       sanitizeName: stored.sanitizeName !== false,
       presets: Core.sanitizePresets(stored.presets),
+      // The screen height to convert to (null: no conversion). Not part of presets.
+      targetHeight: Core.readTargetHeight(String(stored.targetHeight ?? "")).height,
+      batchView: stored.batchView === "grid" ? "grid" : "details",
+      batchRows: [1, 2, 3].includes(stored.batchRows) ? stored.batchRows : 1,
     };
   }
 
@@ -86,6 +116,9 @@
         JSON.stringify({
           sanitizeName: prefs.sanitizeName,
           presets: prefs.presets,
+          targetHeight: prefs.targetHeight,
+          batchView: prefs.batchView,
+          batchRows: prefs.batchRows,
           // Only locked fields keep their text between visits.
           fields: prefs.fields.map((f) => ({ ...f, value: f.locked ? f.value : "" })),
         })
@@ -98,7 +131,8 @@
   const prefs = loadPrefs();
 
   const state = {
-    decoded: null,
+    decoded: null, // settings as stored in the share code
+    settings: null, // the same, converted to the target height if there is one
     conVars: [],
     isPreviewDirty: false,
     editing: new Set(), // ids of fields whose editor is open
@@ -125,7 +159,7 @@
   }
 
   function variables() {
-    return Core.variableValues(state.decoded, shareCodeText(), new Date());
+    return Core.variableValues(state.settings, shareCodeText(), new Date());
   }
 
   /** A field's text with its variables filled in: { text, segments, hasVariables, pending, waiting }. */
@@ -806,13 +840,13 @@
   }
 
   /**
-   * Saves text through the browser's save window when it has one (opened with
-   * the name filled in only if there is one). Browsers without one (Firefox,
-   * Safari) can only download: that uses fallbackFileName when there is no name,
-   * because an empty name would give a random name with the wrong extension.
-   * Resolves to { result: "saved" | "downloaded" | "cancelled", name }.
+   * Saves text (or bytes) through the browser's save window when it has one
+   * (opened with the name filled in only if there is one). Browsers without one
+   * (Firefox, Safari) can only download: that uses fallbackFileName when there
+   * is no name, because an empty name would give a random name with the wrong
+   * extension. Resolves to { result: "saved" | "downloaded" | "cancelled", name }.
    */
-  async function saveTextFile({ content, fileName, fallbackFileName, description, mime, extension }) {
+  async function saveFile({ content, fileName, fallbackFileName, description, mime, extension }) {
     if (typeof window.showSaveFilePicker === "function") {
       try {
         const options = { types: [{ description, accept: { [mime]: [extension] } }] };
@@ -828,7 +862,7 @@
       }
     }
     const name = fileName || fallbackFileName || "";
-    downloadWithLink(content, name, `${mime};charset=utf-8`);
+    downloadWithLink(content, name, typeof content === "string" ? `${mime};charset=utf-8` : mime);
     return { result: "downloaded", name };
   }
 
@@ -847,7 +881,7 @@
     // A name that can't be a file name never blocks saving: the save window just
     // opens without a name.
     const { fileName } = Core.cfgFileName(fileNameSource(), prefs.sanitizeName);
-    const saved = await saveTextFile({
+    const saved = await saveFile({
       content,
       fileName,
       fallbackFileName: FALLBACK_CFG_NAME,
@@ -1106,7 +1140,7 @@
     if (!chooser || chosen.length === 0) return;
 
     if (chooser.mode === "export") {
-      const saved = await saveTextFile({
+      const saved = await saveFile({
         content: Core.presetsToJson(chosen),
         fileName: "cs2-crosshair-presets.json",
         description: "Crosshair presets",
@@ -1188,13 +1222,95 @@
     openChooser("import", parsed.presets, parsed.dropped);
   }
 
+  // --- Converting to another screen height ---
+  function heightRangeText() {
+    return `Enter a whole number of pixels from ${Core.MIN_HEIGHT} to ${Core.MAX_HEIGHT}.`;
+  }
+
+  /** The target height input's status: no error colour while the user is still typing. */
+  function showTargetStatus(input, statusEl, read, message, tone) {
+    const typing = document.activeElement === input;
+    input.classList.toggle("input-invalid", read.invalid && !typing);
+    if (read.invalid) setStatus(statusEl, heightRangeText(), typing ? null : "error");
+    else setStatus(statusEl, message, tone);
+  }
+
+  const SIZE_LABELS = {
+    gap: "gap",
+    length: "length",
+    thickness: "thickness",
+    splitDistance: "split distance",
+    spreadLimit: "spread limit",
+  };
+
+  /** "gap 3 → 4, ..., thickness 27 → 32 (capped from 36), ..." */
+  function sizeChanges(from, to, capped = []) {
+    return Object.entries(SIZE_LABELS)
+      .map(([key, label]) => {
+        const text = `${label} ${from[key]} → ${to[key]}`;
+        const cap = capped.find((c) => c.key === key);
+        return cap ? `${text} (capped from ${cap.wanted})` : text;
+      })
+      .join(", ");
+  }
+
+  /**
+   * The warning for sizes that hit CS2's limits, or "" when none did. A capped
+   * size the crosshair's style doesn't draw makes no visible difference, so it
+   * only shows in the list of changes.
+   */
+  function cappedWarning(capped) {
+    const drawn = capped.filter((c) => c.drawn);
+    if (!drawn.length) return "";
+    const names = nameList(drawn.map((c) => SIZE_LABELS[c.key]), 5);
+    return `CS2's limits stop ${names} from scaling fully, so the crosshair won't look exactly like the original.`;
+  }
+
+  function updateTargetStatus() {
+    const read = Core.readTargetHeight(els.targetHeight.value);
+    let message = "Leave empty to keep the sizes stored in the code.";
+    let tone = null;
+    if (read.height !== null && !state.decoded) {
+      message = `Sizes will be converted to ${read.height} px once there is a share code.`;
+    } else if (read.height !== null && read.height === state.decoded.screenHeight) {
+      message = `The code is already for ${read.height} px, so nothing changes.`;
+    } else if (read.height !== null) {
+      const capped = Core.cappedSizes(state.decoded, read.height);
+      const warning = cappedWarning(capped);
+      message = `Converted from ${state.decoded.screenHeight} to ${read.height} px: ${sizeChanges(state.decoded, state.settings, capped)}.`;
+      if (warning) message += ` ${warning}`;
+      tone = warning ? "error" : "ok"; // red: the crosshair won't look the same
+    }
+    showTargetStatus(els.targetHeight, els.targetStatus, read, message, tone);
+  }
+
+  /** Works out the settings and commands from the decoded code and the target height. */
+  function applyConversion() {
+    const target = Core.readTargetHeight(els.targetHeight.value).height;
+    state.settings = state.decoded ? Core.convertToHeight(state.decoded, target) : null;
+    state.conVars = state.settings ? Core.crosshairToConVars(state.settings) : [];
+    updateTargetStatus();
+  }
+
+  function handleTargetInput() {
+    const read = Core.readTargetHeight(els.targetHeight.value);
+    // Only a valid height (or none) is saved; half-typed text never replaces it.
+    if (!read.invalid) {
+      prefs.targetHeight = read.height;
+      savePrefs();
+    }
+    applyConversion();
+    renderFields();
+    updateFilenamePreview();
+    updatePreviewFromFields();
+  }
+
   // --- Share code ---
   function handleCodeInput() {
     const raw = els.shareCode.value.trim();
 
     if (!raw) {
       state.decoded = null;
-      state.conVars = [];
       els.shareCode.classList.remove("input-invalid");
       setStatus(
         els.codeStatus,
@@ -1205,7 +1321,6 @@
       const decoded = Core.decodeCrosshairCode(raw);
       if (!decoded) {
         state.decoded = null;
-        state.conVars = [];
         els.shareCode.classList.add("input-invalid");
         setStatus(
           els.codeStatus,
@@ -1214,7 +1329,6 @@
         );
       } else {
         state.decoded = decoded;
-        state.conVars = Core.crosshairToConVars(decoded);
         els.shareCode.classList.remove("input-invalid");
         setStatus(
           els.codeStatus,
@@ -1223,6 +1337,7 @@
         );
       }
     }
+    applyConversion();
 
     // Fields that use variables show different text now.
     renderFields();
@@ -1298,8 +1413,913 @@
 
   els.downloadBtn.addEventListener("click", handleDownload);
 
+  els.targetHeight.value = prefs.targetHeight === null ? "" : String(prefs.targetHeight);
+  els.targetHeight.addEventListener("input", handleTargetInput);
+  els.targetHeight.addEventListener("blur", updateTargetStatus);
+
+  // ---------------------------------------------------------------------
+  // Crosshair files window: several cfg files at once
+  // Every opened file becomes an item. Its header (the lines above the
+  // commands) can be edited; its commands are generated from the file's share
+  // code, converted to the window's target height when there is one. Items stay
+  // until the page is reloaded, so closing the window loses nothing.
+  // ---------------------------------------------------------------------
+
+  const batch = {
+    items: [], // see makeBatchItem
+    nextId: 1,
+    targetPrefilled: false, // the window's target starts as the main page's, once
+    dropTimer: 0,
+  };
+
+  function makeBatchItem(file, parsed) {
+    return {
+      id: `b${batch.nextId++}`,
+      fileName: file.name,
+      modified: file.lastModified || 0, // when the file was last saved, as the system reports it
+      code: parsed.code,
+      decoded: parsed.decoded,
+      header: parsed.header,
+      originalHeader: parsed.header,
+      rest: parsed.rest,
+      otherCodes: parsed.otherCodes,
+      differing: parsed.differing,
+      otherCrosshairLines: parsed.otherCrosshairLines,
+      selected: true,
+      collapsed: false,
+      showCommands: false,
+      showDiff: false, // the panel that explains the notes, in either view
+    };
+  }
+
+  function batchItem(id) {
+    return batch.items.find((item) => item.id === id) || null;
+  }
+
+  function batchNode(id) {
+    return els.batchView.querySelector(`[data-id="${id}"]`);
+  }
+
+  function batchTargetHeight() {
+    return Core.readTargetHeight(els.batchTarget.value).height;
+  }
+
+  function isConverted(item) {
+    const target = batchTargetHeight();
+    return target !== null && target !== item.decoded.screenHeight;
+  }
+
+  function itemConVars(item) {
+    return Core.crosshairToConVars(Core.convertToHeight(item.decoded, batchTargetHeight()));
+  }
+
+  function itemOutput(item) {
+    return Core.buildCfgFile({ header: item.header, conVars: itemConVars(item), rest: item.rest });
+  }
+
+  function itemHeightText(item) {
+    return isConverted(item)
+      ? `${item.decoded.screenHeight} → ${batchTargetHeight()} px`
+      : `${item.decoded.screenHeight} px`;
+  }
+
+  function isEdited(item) {
+    return item.header !== item.originalHeader;
+  }
+
+  /** "a", "a and b", "a, b and c", "a, b and 2 more" */
+  function nameList(names, max = 3) {
+    if (names.length <= 1) return names.join("");
+    if (names.length <= max) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+    return `${names.slice(0, max - 1).join(", ")} and ${names.length - max + 1} more`;
+  }
+
+  function unique(values) {
+    return [...new Set(values)];
+  }
+
+  // Kept lines that run commands share codes don't store, and kept lines with
+  // several commands that include ones this tool writes (they override them).
+  function notStoredLines(item) {
+    return item.otherCrosshairLines.filter((line) => !line.sets.length);
+  }
+
+  function overridingLines(item) {
+    return item.otherCrosshairLines.filter((line) => line.sets.length);
+  }
+
+  /** The sizes that hit CS2's limits when this file is converted, and that its style draws. */
+  function itemCapped(item) {
+    return Core.cappedSizes(item.decoded, batchTargetHeight()).filter((c) => c.drawn);
+  }
+
+  function makeCappedBadge(item) {
+    const capped = itemCapped(item);
+    const badge = document.createElement("span");
+    badge.className = "badge capped-badge";
+    badge.textContent = "capped";
+    badge.hidden = capped.length === 0;
+    badge.title = `Capped at CS2's limits: ${capped.map((c) => `${SIZE_LABELS[c.key]} ${c.wanted} → ${c.value}`).join(", ")}`;
+    return badge;
+  }
+
+  /**
+   * The notes about a file, as [{ text, level }]. level sets the colour:
+   *   problem  the crosshair won't come out as intended (red)
+   *   warn     saving or the game changes a value the file had (orange)
+   *   info     nothing changes; just so the user knows (grey)
+   */
+  function itemNotes(item) {
+    const notes = [];
+    const add = (level, text) => notes.push({ level, text });
+    const capped = itemCapped(item);
+    if (capped.length) {
+      const sizes = nameList(capped.map((c) => `${SIZE_LABELS[c.key]} at ${c.value} (would be ${c.wanted})`), 5);
+      add("problem", `Converting to ${batchTargetHeight()} px, CS2's limits cap ${sizes}, so the crosshair won't look exactly like the original.`);
+    }
+    if (item.otherCodes.length) {
+      add("info", `The file has ${item.otherCodes.length + 1} share codes; the first one is used.`);
+    }
+    const n = item.differing.length;
+    if (n === 1) {
+      add("warn", `${item.differing[0].name} in the file doesn't match the share code; saving writes the code's value.`);
+    } else if (n > 1) {
+      const names = nameList(item.differing.map((d) => d.name), 2);
+      add("warn", `${n} values in the file don't match the share code (${names}); saving writes the code's values.`);
+    }
+    const notStored = notStoredLines(item);
+    if (notStored.length) {
+      const names = nameList(unique(notStored.flatMap((line) => line.names)));
+      add("info", `Share codes don't store ${names}, so ${notStored.length === 1 ? "that line is" : "those lines are"} kept as in the file.`);
+    }
+    const overriding = overridingLines(item);
+    if (overriding.length) {
+      const one = overriding.length === 1;
+      const names = nameList(unique(overriding.flatMap((line) => line.sets)));
+      add(
+        "warn",
+        `${one ? "A line" : `${overriding.length} lines`} with several commands ${one ? "is" : "are"} kept as in the file ` +
+          `and ${one ? "runs" : "run"} last, so in game ${one ? "its" : "their"} values for ${names} win.`
+      );
+    }
+    return notes;
+  }
+
+  function hasDiff(item) {
+    return item.otherCodes.length > 0 || item.differing.length > 0 || item.otherCrosshairLines.length > 0;
+  }
+
+  function diffLabel(item) {
+    if (item.differing.length) return "differences";
+    if (item.otherCrosshairLines.length) return item.otherCrosshairLines.length === 1 ? "line" : "lines";
+    return "codes";
+  }
+
+  function makeCode(text) {
+    const code = document.createElement("code");
+    code.textContent = text;
+    return code;
+  }
+
+  function makeDiffHeading(text) {
+    const heading = document.createElement("h3");
+    heading.className = "diff-heading";
+    heading.textContent = text;
+    return heading;
+  }
+
+  /**
+   * What the notes are about: the values that differ, the lines that are kept,
+   * the codes. compact (for the narrow cards) puts each command's name on its
+   * own row above its values, instead of in a first column.
+   */
+  function renderDiffPanel(item, { compact = false } = {}) {
+    const panel = document.createElement("div");
+    panel.className = "batch-diff";
+    panel.id = `diff-${item.id}`;
+    const converted = isConverted(item);
+    const target = batchTargetHeight();
+
+    if (item.differing.length) {
+      panel.appendChild(makeDiffHeading("Values that don't match the share code"));
+      const table = document.createElement("table");
+      table.className = compact ? "diff-table is-compact" : "diff-table";
+      const headRow = table.createTHead().insertRow();
+      const columns = ["In the file", "In the share code"];
+      if (converted) columns.push(`Saved, at ${target} px`);
+      if (!compact) columns.unshift("Command");
+      for (const text of columns) {
+        const th = document.createElement("th");
+        th.scope = "col";
+        th.textContent = text;
+        headRow.appendChild(th);
+      }
+      const saved = new Map(
+        itemConVars(item).map((line) => {
+          const space = line.indexOf(" ");
+          return [line.slice(0, space), line.slice(space + 1)];
+        })
+      );
+      let body = null;
+      for (const d of item.differing) {
+        // One body for the whole table, or one per command when compact.
+        if (compact || !body) body = table.createTBody();
+        if (compact) {
+          const nameCell = document.createElement("th");
+          nameCell.scope = "rowgroup";
+          nameCell.colSpan = columns.length;
+          nameCell.appendChild(makeCode(d.name));
+          body.insertRow().appendChild(nameCell);
+        }
+        const row = body.insertRow();
+        if (!compact) row.insertCell().appendChild(makeCode(d.name));
+        const fileCell = row.insertCell();
+        fileCell.className = "diff-old";
+        if (d.file === "") {
+          fileCell.className = "diff-none";
+          fileCell.textContent = "no value";
+        } else {
+          fileCell.appendChild(makeCode(d.file));
+        }
+        const codeCell = row.insertCell();
+        codeCell.appendChild(makeCode(d.code));
+        if (converted) {
+          const savedCell = row.insertCell();
+          savedCell.className = "diff-new";
+          savedCell.appendChild(makeCode(saved.get(d.name)));
+        } else {
+          codeCell.className = "diff-new";
+        }
+      }
+      panel.appendChild(table);
+    }
+
+    if (item.otherCrosshairLines.length) {
+      panel.appendChild(makeDiffHeading("Lines kept as in the file"));
+      const list = document.createElement("ul");
+      list.className = "diff-lines";
+      for (const line of item.otherCrosshairLines) {
+        const li = document.createElement("li");
+        const why = document.createElement("span");
+        why.className = "diff-why";
+        if (line.sets.length) {
+          why.classList.add("is-warning");
+          why.textContent = `Runs last, so in game its values for ${nameList(line.sets)} win`;
+        } else {
+          why.textContent = "Not stored in share codes";
+        }
+        li.append(makeCode(line.text), why);
+        list.appendChild(li);
+      }
+      panel.appendChild(list);
+    }
+
+    if (item.otherCodes.length) {
+      panel.appendChild(makeDiffHeading("Share codes in the file"));
+      const list = document.createElement("ul");
+      list.className = "diff-lines";
+      for (const [code, used] of [[item.code, true], ...item.otherCodes.map((other) => [other, false])]) {
+        const li = document.createElement("li");
+        const why = document.createElement("span");
+        why.className = "diff-why";
+        why.textContent = used ? "Used" : "Not used";
+        li.append(makeCode(code), why);
+        list.appendChild(li);
+      }
+      panel.appendChild(list);
+    }
+    return panel;
+  }
+
+  function diffToggleText(item) {
+    return `${item.showDiff ? "Hide" : "Show"} ${diffLabel(item)}`;
+  }
+
+  function makeDiffToggle(item) {
+    const btn = makeTextButton("row-btn diff-toggle", diffToggleText(item), "", () => setShowDiff(item, !item.showDiff));
+    btn.setAttribute("aria-controls", `diff-${item.id}`);
+    btn.setAttribute("aria-expanded", String(item.showDiff));
+    return btn;
+  }
+
+  function renderDiffRow(item, columns) {
+    const tr = document.createElement("tr");
+    tr.className = "batch-diff-row";
+    tr.dataset.diffFor = item.id;
+    const td = tr.insertCell();
+    td.colSpan = columns;
+    td.appendChild(renderDiffPanel(item));
+    return tr;
+  }
+
+  /** Shows or hides a file's panel in the Details view; the Grid's card uses its own <details>. */
+  function setShowDiff(item, show) {
+    item.showDiff = show;
+    const row = batchNode(item.id);
+    if (!row || row.tagName !== "TR") return;
+    const next = row.nextElementSibling;
+    if (next && next.classList.contains("batch-diff-row")) next.remove();
+    if (show) row.after(renderDiffRow(item, row.cells.length));
+    row.classList.toggle("has-diff", show);
+    const btn = row.querySelector(".diff-toggle");
+    if (btn) {
+      btn.textContent = diffToggleText(item);
+      btn.setAttribute("aria-expanded", String(show));
+    }
+  }
+
+  function commandsSummary(item) {
+    const kept = item.rest.filter((line) => line.trim()).length;
+    let text = `${Core.COMMAND_NAMES.length} crosshair commands`;
+    if (isConverted(item)) text += `, converted to ${batchTargetHeight()} px`;
+    if (kept) text += `, then ${plural(kept, "other line")} from the file`;
+    return text;
+  }
+
+  // --- Opening and closing ---
+  function updateBatchOpenBtn() {
+    const n = batch.items.length;
+    els.batchOpenBtn.textContent = n ? `Crosshair files (${n})` : "Open cfg files…";
+  }
+
+  function openBatch({ pick = true } = {}) {
+    if (!batch.targetPrefilled) {
+      const target = Core.readTargetHeight(els.targetHeight.value).height;
+      els.batchTarget.value = target === null ? "" : String(target);
+      batch.targetPrefilled = true;
+    }
+    renderBatch();
+    if (!els.batchDialog.open) els.batchDialog.showModal();
+    // Still part of the click, so the browser lets the file window open.
+    if (pick && batch.items.length === 0) els.batchFile.click();
+  }
+
+  // --- Adding files ---
+  function listNames(names, max = 4) {
+    if (names.length <= max) return names.join(", ");
+    return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
+  }
+
+  async function addBatchFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    const maxMb = Math.round(Core.MAX_CFG_FILE_BYTES / (1024 * 1024));
+    const skipped = [];
+    const arrived = []; // ids of the files added or replaced
+    let added = 0;
+    let replaced = 0;
+
+    for (const file of files) {
+      if (file.size > Core.MAX_CFG_FILE_BYTES) {
+        skipped.push(`${file.name} (over ${maxMb} MB)`);
+        continue;
+      }
+      let text;
+      try {
+        text = await readFileText(file);
+      } catch {
+        skipped.push(`${file.name} (couldn't be read)`);
+        continue;
+      }
+      const parsed = Core.parseCfgFile(text);
+      if (parsed.error) {
+        skipped.push(`${file.name} (no share code)`);
+        continue;
+      }
+      // A file with the same name replaces the one already here.
+      const at = batch.items.findIndex((item) => item.fileName.toLowerCase() === file.name.toLowerCase());
+      if (at < 0 && batch.items.length >= Core.MAX_CFG_FILES) {
+        skipped.push(`${file.name} (the window holds up to ${Core.MAX_CFG_FILES} files)`);
+        continue;
+      }
+      const item = makeBatchItem(file, parsed);
+      if (at >= 0) {
+        batch.items[at] = item;
+        replaced++;
+      } else {
+        batch.items.push(item);
+        added++;
+      }
+      arrived.push(item.id);
+    }
+
+    const parts = [];
+    if (added) parts.push(`Added ${plural(added, "file")}.`);
+    if (replaced) parts.push(`Replaced ${plural(replaced, "file")} with the same name.`);
+    if (skipped.length) parts.push(`Skipped ${skipped.length}: ${listNames(skipped)}.`);
+    setStatus(els.batchNotice, parts.join(" "), skipped.length ? "warn" : "ok");
+    setStatus(els.batchSaveStatus, "", null);
+    renderBatch();
+    updateBatchOpenBtn();
+
+    // Point at what just came in: new files go to the end of the list, maybe out of
+    // view, and the same notice twice in a row wouldn't look like anything happened.
+    flash(els.batchNotice);
+    const nodes = arrived.map(batchNode).filter(Boolean);
+    nodes.forEach(flash);
+    if (nodes.length) nodes[0].scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function flash(el) {
+    el.classList.remove("is-flash");
+    void el.offsetWidth; // restart the animation if it is already running
+    el.classList.add("is-flash");
+  }
+
+  function formatModified(time) {
+    return time ? new Date(time).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" }) : "";
+  }
+
+  // --- Rendering ---
+  function renderBatch() {
+    const n = batch.items.length;
+    const grid = prefs.batchView === "grid";
+    els.batchCount.textContent = n ? plural(n, "file") : "";
+    els.batchViewBtns.forEach((btn) => btn.setAttribute("aria-pressed", String(btn.dataset.view === prefs.batchView)));
+    els.batchRowBtns.forEach((btn) => btn.setAttribute("aria-pressed", String(Number(btn.dataset.rows) === prefs.batchRows)));
+    els.batchGridTools.hidden = !grid || n === 0;
+    els.batchEmpty.hidden = n > 0;
+    els.batchView.hidden = n === 0;
+    renderBatchView();
+    updateBatchTargetStatus();
+    updateBatchSelection();
+  }
+
+  /** Rebuilds the current view, keeping the scroll position. */
+  function renderBatchView() {
+    const { scrollLeft, scrollTop } = els.batchBody;
+    els.batchView.textContent = "";
+    if (batch.items.length) {
+      els.batchView.appendChild(prefs.batchView === "grid" ? renderGrid() : renderDetails());
+    }
+    els.batchBody.scrollLeft = scrollLeft;
+    els.batchBody.scrollTop = scrollTop;
+  }
+
+  function makeItemCheckbox(item) {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.className = "batch-check";
+    box.id = `select-${item.id}`;
+    box.checked = item.selected;
+    box.setAttribute("aria-label", `Select ${item.fileName}`);
+    box.addEventListener("change", () => {
+      item.selected = box.checked;
+      const node = batchNode(item.id);
+      if (node) node.classList.toggle("is-selected", item.selected);
+      updateBatchSelection();
+    });
+    return box;
+  }
+
+  function makeEditedBadge(item) {
+    const badge = document.createElement("span");
+    badge.className = "badge edited-badge";
+    badge.textContent = "edited";
+    badge.title = "The lines above the commands were changed here";
+    badge.hidden = !isEdited(item);
+    return badge;
+  }
+
+  function makeTextButton(className, text, label, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = className;
+    btn.textContent = text;
+    if (label) btn.setAttribute("aria-label", label);
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  function makeRemoveButton(item) {
+    return makeIconButton("batch-remove", "✕", `Remove ${item.fileName} from the list`, () => removeBatchItems([item.id]));
+  }
+
+  // Details view: one row per file
+  function renderDetails() {
+    const wrap = document.createElement("div");
+    wrap.className = "batch-details";
+    const table = document.createElement("table");
+    table.className = "batch-table";
+    const headRow = table.createTHead().insertRow();
+    const columns = [
+      ["col-check", "Selected", true],
+      ["col-file", "File"],
+      ["col-modified", "Modified"],
+      ["col-code", "Share code"],
+      ["col-height", "Height"],
+      ["col-notes", "Notes"],
+      ["col-actions", "Actions", true],
+    ];
+    for (const [className, text, hiddenText] of columns) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.className = className;
+      if (hiddenText) {
+        const span = document.createElement("span");
+        span.className = "sr-only";
+        span.textContent = text;
+        th.appendChild(span);
+      } else {
+        th.textContent = text;
+      }
+      headRow.appendChild(th);
+    }
+    const body = table.createTBody();
+    for (const item of batch.items) {
+      body.appendChild(renderDetailsRow(item));
+      if (item.showDiff && hasDiff(item)) body.appendChild(renderDiffRow(item, columns.length));
+    }
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  function renderDetailsRow(item) {
+    const tr = document.createElement("tr");
+    tr.dataset.id = item.id;
+    tr.classList.toggle("is-selected", item.selected);
+
+    tr.insertCell().appendChild(makeItemCheckbox(item));
+
+    const fileCell = tr.insertCell();
+    fileCell.className = "col-file";
+    const name = document.createElement("label");
+    name.htmlFor = `select-${item.id}`;
+    name.className = "batch-file-name";
+    name.textContent = item.fileName;
+    name.title = item.fileName;
+    fileCell.append(name, makeEditedBadge(item));
+
+    const modifiedCell = tr.insertCell();
+    modifiedCell.className = "col-modified";
+    modifiedCell.textContent = formatModified(item.modified);
+
+    const codeCell = tr.insertCell();
+    codeCell.className = "col-code";
+    const code = document.createElement("code");
+    code.textContent = item.code;
+    code.title = item.code;
+    codeCell.appendChild(code);
+
+    const heightCell = tr.insertCell();
+    heightCell.className = "col-height";
+    heightCell.textContent = itemHeightText(item);
+    heightCell.classList.toggle("is-converted", isConverted(item));
+    heightCell.append(" ", makeCappedBadge(item));
+
+    const notesCell = tr.insertCell();
+    notesCell.className = "col-notes";
+    for (const note of itemNotes(item)) {
+      const line = document.createElement("span");
+      line.className = `note note-${note.level}`;
+      line.textContent = note.text;
+      notesCell.appendChild(line);
+    }
+    if (hasDiff(item)) notesCell.appendChild(makeDiffToggle(item));
+    tr.classList.toggle("has-diff", item.showDiff && hasDiff(item));
+
+    const actions = tr.insertCell();
+    actions.className = "col-actions";
+    actions.append(
+      makeTextButton("row-btn", "Edit", `Edit ${item.fileName} in the grid`, () => editInGrid(item.id)),
+      makeTextButton("row-btn", "Save", `Save ${item.fileName}`, () => saveBatchItems([item])),
+      makeRemoveButton(item)
+    );
+    return tr;
+  }
+
+  // Grid view: cards in one or more rows that scroll sideways
+  function renderGrid() {
+    const list = document.createElement("ul");
+    list.className = "batch-grid";
+    list.style.setProperty("--rows", String(prefs.batchRows));
+    for (const item of batch.items) list.appendChild(renderCard(item));
+    return list;
+  }
+
+  function headerRows(text) {
+    return Math.min(12, Math.max(3, text.split("\n").length));
+  }
+
+  function renderCard(item) {
+    const li = document.createElement("li");
+    li.className = "batch-card";
+    li.dataset.id = item.id;
+    li.classList.toggle("is-selected", item.selected);
+    li.classList.toggle("is-collapsed", item.collapsed);
+
+    const head = document.createElement("div");
+    head.className = "card-head";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "card-toggle";
+    toggle.setAttribute("aria-controls", `card-body-${item.id}`);
+    const chevron = document.createElement("span");
+    chevron.className = "card-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "▾";
+    const name = document.createElement("span");
+    name.className = "card-name";
+    name.textContent = item.fileName;
+    name.title = `${item.fileName}\nModified ${formatModified(item.modified)}`;
+    toggle.append(chevron, name);
+    toggle.addEventListener("click", () => setCollapsed(item, !item.collapsed));
+    head.append(makeItemCheckbox(item), toggle, makeEditedBadge(item), makeRemoveButton(item));
+
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
+    const height = document.createElement("span");
+    height.className = "card-height";
+    height.textContent = itemHeightText(item);
+    height.classList.toggle("is-converted", isConverted(item));
+    const code = document.createElement("code");
+    code.textContent = item.code;
+    code.title = item.code;
+    meta.append(height, makeCappedBadge(item), code);
+
+    const body = document.createElement("div");
+    body.className = "card-body";
+    body.id = `card-body-${item.id}`;
+
+    const editor = document.createElement("textarea");
+    editor.className = "card-editor mono-input";
+    editor.setAttribute("wrap", "off");
+    editor.spellcheck = false;
+    editor.value = item.header;
+    editor.rows = headerRows(item.header);
+    editor.placeholder = "No lines above the commands";
+    editor.setAttribute("aria-label", `Lines above the commands in ${item.fileName}`);
+    editor.addEventListener("input", () => {
+      item.header = editor.value;
+      refreshEdited(item);
+    });
+
+    const notes = document.createElement("ul");
+    notes.className = "card-notes";
+    for (const note of itemNotes(item)) {
+      const noteItem = document.createElement("li");
+      noteItem.className = `note note-${note.level}`;
+      noteItem.textContent = note.text;
+      notes.appendChild(noteItem);
+    }
+    notes.hidden = notes.childElementCount === 0;
+
+    let diff = null;
+    if (hasDiff(item)) {
+      diff = document.createElement("details");
+      diff.className = "card-diff";
+      diff.open = item.showDiff;
+      const diffSummary = document.createElement("summary");
+      diffSummary.textContent = diffToggleText(item);
+      diff.append(diffSummary, renderDiffPanel(item, { compact: true }));
+      diff.addEventListener("toggle", () => {
+        item.showDiff = diff.open;
+        diffSummary.textContent = diffToggleText(item);
+      });
+    }
+
+    const commands = document.createElement("details");
+    commands.className = "card-commands";
+    commands.open = item.showCommands;
+    const summary = document.createElement("summary");
+    summary.textContent = commandsSummary(item);
+    const pre = document.createElement("pre");
+    pre.textContent = [...itemConVars(item), ...item.rest].join("\n").trimEnd();
+    commands.append(summary, pre);
+    commands.addEventListener("toggle", () => {
+      item.showCommands = commands.open;
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "card-actions";
+    const revert = makeTextButton("row-btn card-revert", "Undo edits", `Undo the edits to ${item.fileName}`, () => {
+      item.header = item.originalHeader;
+      editor.value = item.header;
+      refreshEdited(item);
+      editor.focus();
+    });
+    revert.hidden = !isEdited(item);
+    actions.append(revert, makeTextButton("row-btn", "Save", `Save ${item.fileName}`, () => saveBatchItems([item])));
+
+    body.append(editor, notes, ...(diff ? [diff] : []), commands, actions);
+    li.append(head, meta, body);
+    applyCollapsed(li, item);
+    return li;
+  }
+
+  function applyCollapsed(card, item) {
+    card.classList.toggle("is-collapsed", item.collapsed);
+    const toggle = card.querySelector(".card-toggle");
+    toggle.setAttribute("aria-expanded", String(!item.collapsed));
+    toggle.title = item.collapsed ? "Show the lines" : "Hide the lines";
+    card.querySelector(".card-body").hidden = item.collapsed;
+  }
+
+  function setCollapsed(item, collapsed) {
+    item.collapsed = collapsed;
+    const card = batchNode(item.id);
+    if (card) applyCollapsed(card, item);
+  }
+
+  function setAllCollapsed(collapsed) {
+    batch.items.forEach((item) => setCollapsed(item, collapsed));
+  }
+
+  function refreshEdited(item) {
+    const node = batchNode(item.id);
+    if (!node) return;
+    node.querySelectorAll(".edited-badge, .card-revert").forEach((el) => {
+      el.hidden = !isEdited(item);
+    });
+  }
+
+  /** From the details view: show the file's card in the grid, ready to type in. */
+  function editInGrid(id) {
+    const item = batchItem(id);
+    if (!item) return;
+    item.collapsed = false;
+    setBatchView("grid");
+    const card = batchNode(id);
+    if (!card) return;
+    card.scrollIntoView({ block: "nearest", inline: "center" });
+    flash(card);
+    card.querySelector(".card-editor").focus({ preventScroll: true });
+  }
+
+  // --- Toolbar and footer ---
+  function setBatchView(view) {
+    prefs.batchView = view === "grid" ? "grid" : "details";
+    savePrefs();
+    renderBatch();
+    els.batchBody.scrollLeft = 0;
+    els.batchBody.scrollTop = 0;
+  }
+
+  function setBatchRows(rows) {
+    prefs.batchRows = rows;
+    savePrefs();
+    renderBatch();
+  }
+
+  function updateBatchTargetStatus() {
+    const read = Core.readTargetHeight(els.batchTarget.value);
+    const n = batch.items.length;
+    let message = "Empty keeps every file's sizes as stored.";
+    let tone = null;
+    if (read.height !== null && n === 0) {
+      message = `Files are converted to ${read.height} px.`;
+    } else if (read.height !== null) {
+      const converted = batch.items.filter(isConverted).length;
+      message = `${converted} of ${n} converted`;
+      if (converted < n) message += `, ${n - converted} already for ${read.height} px`;
+      message += ".";
+      const capped = batch.items.filter((item) => itemCapped(item).length).length;
+      if (capped) {
+        message += ` ${capped === 1 ? "1 file has" : `${capped} files have`} sizes capped at CS2's limits.`;
+        tone = "error";
+      }
+    }
+    showTargetStatus(els.batchTarget, els.batchTargetStatus, read, message, tone);
+  }
+
+  function selectedItems() {
+    return batch.items.filter((item) => item.selected);
+  }
+
+  function updateBatchSelection() {
+    const n = batch.items.length;
+    const chosen = selectedItems().length;
+    els.batchSelectedCount.textContent = n ? `${chosen} of ${n} selected` : "";
+    els.batchSelectAll.disabled = n === 0 || chosen === n;
+    els.batchSelectNone.disabled = chosen === 0;
+    els.batchRemoveBtn.disabled = chosen === 0;
+    els.batchSaveBtn.disabled = chosen === 0;
+    els.batchSaveBtn.textContent =
+      chosen === 0 ? "Save selected" : chosen === 1 ? "Save 1 file" : `Save ${chosen} files (.zip)`;
+  }
+
+  function setAllSelected(selected) {
+    batch.items.forEach((item) => {
+      item.selected = selected;
+    });
+    renderBatchView();
+    updateBatchSelection();
+  }
+
+  function removeBatchItems(ids) {
+    const gone = new Set(ids);
+    const firstIndex = batch.items.findIndex((item) => gone.has(item.id));
+    if (firstIndex < 0) return;
+    batch.items = batch.items.filter((item) => !gone.has(item.id));
+    setStatus(els.batchNotice, `Removed ${plural(gone.size, "file")} from the list.`, null);
+    setStatus(els.batchSaveStatus, "", null);
+    renderBatch();
+    updateBatchOpenBtn();
+
+    // Keep the keyboard where it was: on the next file, or on Add files.
+    const next = batch.items[Math.min(firstIndex, batch.items.length - 1)];
+    const target = next && batchNode(next.id) && batchNode(next.id).querySelector(".batch-remove");
+    (target || els.batchAddBtn).focus();
+  }
+
+  async function saveBatchItems(items) {
+    if (items.length === 0) return;
+    let saved;
+    if (items.length === 1) {
+      saved = await saveFile({
+        content: itemOutput(items[0]),
+        fileName: items[0].fileName,
+        fallbackFileName: FALLBACK_CFG_NAME,
+        description: "CS2 config",
+        mime: "text/plain",
+        extension: ".cfg",
+      });
+    } else {
+      const target = batchTargetHeight();
+      saved = await saveFile({
+        content: Core.makeZip(items.map((item) => ({ name: item.fileName, content: itemOutput(item) }))),
+        fileName: target === null ? "crosshairs.zip" : `crosshairs-${target}p.zip`,
+        description: "ZIP archive",
+        mime: "application/zip",
+        extension: ".zip",
+      });
+    }
+
+    if (saved.result === "cancelled") {
+      setStatus(els.batchSaveStatus, "", null);
+      return;
+    }
+    const what = items.length === 1 ? `"${saved.name}"` : `"${saved.name}" with ${plural(items.length, "file")}`;
+    setStatus(els.batchSaveStatus, `${saved.result === "saved" ? "Saved" : "Downloaded"} ${what}.`, "ok");
+  }
+
+  // --- Dropping files (anywhere on the page opens the window) ---
+  function hasFiles(event) {
+    return Boolean(event.dataTransfer) && Array.from(event.dataTransfer.types || []).includes("Files");
+  }
+
+  document.addEventListener("dragover", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault(); // otherwise the browser opens the file and leaves the page
+    event.dataTransfer.dropEffect = "copy";
+    els.batchBody.classList.add("is-drop");
+    clearTimeout(batch.dropTimer);
+    batch.dropTimer = setTimeout(() => els.batchBody.classList.remove("is-drop"), 200);
+  });
+
+  document.addEventListener("drop", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    els.batchBody.classList.remove("is-drop");
+    if (!els.batchDialog.open) openBatch({ pick: false });
+    addBatchFiles(event.dataTransfer.files);
+  });
+
+  // In the grid, a plain mouse wheel scrolls sideways when there is nothing to scroll up and down.
+  els.batchBody.addEventListener(
+    "wheel",
+    (event) => {
+      const body = els.batchBody;
+      if (prefs.batchView !== "grid" || event.shiftKey || event.ctrlKey) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      if (body.scrollHeight > body.clientHeight || body.scrollWidth <= body.clientWidth) return;
+      const inner = event.target.closest("textarea, pre");
+      if (inner && inner.scrollHeight > inner.clientHeight) return;
+      event.preventDefault();
+      body.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+    },
+    { passive: false }
+  );
+
+  // --- Wiring ---
+  els.batchOpenBtn.addEventListener("click", () => openBatch());
+  els.batchClose.addEventListener("click", () => els.batchDialog.close());
+  els.batchDialog.addEventListener("close", updateBatchOpenBtn);
+  els.batchAddBtn.addEventListener("click", () => els.batchFile.click());
+  els.batchChoose.addEventListener("click", () => els.batchFile.click());
+  els.batchFile.addEventListener("change", async () => {
+    const files = Array.from(els.batchFile.files || []);
+    els.batchFile.value = "";
+    await addBatchFiles(files);
+  });
+  els.batchTarget.addEventListener("input", () => {
+    renderBatchView();
+    updateBatchTargetStatus();
+  });
+  els.batchTarget.addEventListener("blur", updateBatchTargetStatus);
+  els.batchViewBtns.forEach((btn) => btn.addEventListener("click", () => setBatchView(btn.dataset.view)));
+  els.batchRowBtns.forEach((btn) => btn.addEventListener("click", () => setBatchRows(Number(btn.dataset.rows))));
+  els.batchExpandAll.addEventListener("click", () => setAllCollapsed(false));
+  els.batchCollapseAll.addEventListener("click", () => setAllCollapsed(true));
+  els.batchSelectAll.addEventListener("click", () => setAllSelected(true));
+  els.batchSelectNone.addEventListener("click", () => setAllSelected(false));
+  els.batchRemoveBtn.addEventListener("click", () => removeBatchItems(selectedItems().map((item) => item.id)));
+  els.batchSaveBtn.addEventListener("click", () => saveBatchItems(selectedItems()));
+
   renderAll();
   renderPresets();
   updateFilenamePreview();
   updateEditedUI();
+  updateTargetStatus();
+  updateBatchOpenBtn();
 })();

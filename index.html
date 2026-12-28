@@ -16,6 +16,10 @@
           Decode a CS2 crosshair share code (<code>CS...</code>) into a ready-to-use <code>.cfg</code> file with optional lineup metadata.
         </p>
       </div>
+      <div class="header-actions">
+        <button type="button" id="batch-open-btn" class="secondary-btn" aria-haspopup="dialog">Open cfg files…</button>
+        <p class="hint">Convert or edit several crosshair files at once</p>
+      </div>
     </header>
 
     <main class="layout">
@@ -42,6 +46,25 @@
           <p id="code-status" class="hint" role="status" aria-live="polite">
             Paste a CS2 crosshair share code (starts with <code>CS</code>, 46 characters).
           </p>
+        </div>
+
+        <div class="field-group">
+          <label for="target-height">Convert to screen height <span class="optional-tag">(Optional)</span></label>
+          <div class="height-row">
+            <input
+              id="target-height"
+              type="text"
+              inputmode="numeric"
+              class="height-input mono-input"
+              placeholder="e.g. 1440"
+              maxlength="8"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="target-status"
+            >
+            <span class="unit">px</span>
+          </div>
+          <p id="target-status" class="hint" role="status" aria-live="polite"></p>
         </div>
 
         <fieldset class="info-fieldset">
@@ -156,6 +179,69 @@
       </section>
     </main>
   </div>
+
+  <!-- Several cfg files at once: convert them, or edit their header lines side by side -->
+  <dialog id="batch-dialog" class="batch-dialog" aria-labelledby="batch-title">
+    <div class="batch-head">
+      <div class="batch-title-wrap">
+        <h2 id="batch-title">Crosshair files</h2>
+        <span id="batch-count" class="hint"></span>
+      </div>
+      <button type="button" id="batch-close" class="icon-btn batch-close" aria-label="Close" title="Close (Esc). The files stay here until you reload the page.">✕</button>
+    </div>
+
+    <div class="batch-toolbar">
+      <div class="batch-tools">
+        <button type="button" id="batch-add-btn" class="secondary-btn">Add files…</button>
+        <input type="file" id="batch-file" accept=".cfg,.txt,text/plain" multiple hidden>
+        <label class="batch-target" for="batch-target">
+          Convert to
+          <input id="batch-target" type="text" inputmode="numeric" class="height-input mono-input" placeholder="height" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="batch-target-status">
+          px
+        </label>
+        <span id="batch-target-status" class="hint" aria-live="polite"></span>
+      </div>
+      <div class="batch-tools">
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" class="seg-btn" data-view="details" aria-pressed="true">Details</button>
+          <button type="button" class="seg-btn" data-view="grid" aria-pressed="false">Grid</button>
+        </div>
+        <div id="batch-grid-tools" class="batch-tools" hidden>
+          <div class="seg" role="group" aria-label="Rows of cards">
+            <span class="seg-label" aria-hidden="true">Rows</span>
+            <button type="button" class="seg-btn" data-rows="1" aria-pressed="true" aria-label="1 row">1</button>
+            <button type="button" class="seg-btn" data-rows="2" aria-pressed="false" aria-label="2 rows">2</button>
+            <button type="button" class="seg-btn" data-rows="3" aria-pressed="false" aria-label="3 rows">3</button>
+          </div>
+          <button type="button" id="batch-expand-all" class="link-btn">Expand all</button>
+          <button type="button" id="batch-collapse-all" class="link-btn">Collapse all</button>
+        </div>
+      </div>
+    </div>
+
+    <p id="batch-notice" class="hint batch-notice" role="status" aria-live="polite"></p>
+
+    <div id="batch-body" class="batch-body">
+      <div id="batch-empty" class="batch-empty">
+        <p><strong>Drop .cfg files here</strong> or <button type="button" id="batch-choose" class="link-btn inline-link">choose files</button>.</p>
+        <p class="hint">Any cfg file that contains a CS2 crosshair share code works, made with this tool or not.</p>
+      </div>
+      <div id="batch-view"></div>
+    </div>
+
+    <div class="batch-foot">
+      <div class="batch-select">
+        <button type="button" id="batch-select-all" class="link-btn">Select all</button>
+        <button type="button" id="batch-select-none" class="link-btn">Select none</button>
+        <span id="batch-selected-count" class="hint"></span>
+      </div>
+      <p id="batch-save-status" class="hint" role="status" aria-live="polite"></p>
+      <div class="batch-actions">
+        <button type="button" id="batch-remove-btn" class="secondary-btn">Remove selected</button>
+        <button type="button" id="batch-save-btn" class="primary-btn">Save selected</button>
+      </div>
+    </div>
+  </dialog>
 
   <script src="./crosshair.js"></script>
   <script src="./app.js"></script>

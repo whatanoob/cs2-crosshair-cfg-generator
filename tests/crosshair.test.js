@@ -220,6 +220,7 @@ test("variable values come from the decoded code, plus the date", () => {
     Date: "2026-12-09",
     Code: EXAMPLE_2880,
     Height: "2880",
+    SourceHeight: "2880",
     Style: "8",
     Gap: "534",
     Length: "12",
@@ -641,4 +642,302 @@ test("exec command, subfolder and old per-line APIs are gone", () => {
   for (const name of ["buildExecCommand", "parseRelativeCfgPath", "normalizeOrder", "normalizeModes", "normalizePrefixes", "sanitizeCustomLines", "FIELD_IDS"]) {
     assert.equal(Core[name], undefined, name);
   }
+});
+
+// ---------------------------------------------------------------------
+// Converting to another screen height
+// IN_GAME holds values CS2 produced when these codes were imported at a screen
+// height of 1440 (`find cl_crosshair`, 2026-12-22). Together they pin down the
+// formula, which commands scale, the rounding and the limits.
+// ---------------------------------------------------------------------
+
+const IN_GAME = [
+  // stored for 720 (x2): whole numbers; split distance and spread limit scale too
+  { code: "CSvAixoZFEdHaBYdViQ3vKpYVNuuxdZAmwfJzySEXyJfAd", target: 1440, gap: -6, length: 14, thickness: 4, splitDistance: 14, spreadLimit: 200 },
+  // stored for 960 (x1.5): -4.5, 4.5, 1.5, 4.5 and 13.5 round away from zero
+  { code: "CSA96MPTGOmEszuPfSFWVy23bQHv5jKRQAy3WAHPnV2ioM", target: 1440, gap: -5, length: 5, thickness: 2, splitDistance: 5, spreadLimit: 14 },
+  // stored for 1080 (x4/3): -2.67, 2.67, 1.33, 5.33 and 170.67 round to the nearest
+  { code: "CSQPkEV7AMcqE2ZpFfYTUOas3dwjyrqwenOhJD8WpTDAfK", target: 1440, gap: -3, length: 3, thickness: 1, splitDistance: 5, spreadLimit: 171 },
+  // stored for 4320 (x1/3): -0.33 and 0.33 don't drop to 0
+  { code: "CS7AP5HLCnyuBpRb7wGxkh5n73pAnCrhBPA6khhdMz3FQk", target: 1440, gap: -1, length: 1, thickness: 1, splitDistance: 2, spreadLimit: 40 },
+  // stored for 360 (x4): -4000, 280 and 36 are clamped to the commands' limits
+  { code: "CSeXYC9xXM67o2eYjJwoRhyCmzFby8MxCu8kjdmQzdikBZ", target: 1440, gap: -3840, length: 255, thickness: 32, splitDistance: 120, spreadLimit: 240 },
+];
+
+test("converting reproduces the values CS2 produced when it imported the same codes", () => {
+  for (const sample of IN_GAME) {
+    const c = Core.convertToHeight(Core.decodeCrosshairCode(sample.code), sample.target);
+    assert.deepEqual(
+      [c.gap, c.length, c.thickness, c.splitDistance, c.spreadLimit],
+      [sample.gap, sample.length, sample.thickness, sample.splitDistance, sample.spreadLimit],
+      sample.code
+    );
+    assert.equal(c.screenHeight, sample.target);
+  }
+});
+
+const SIZES = {
+  height: 1080, style: 4, recoil: false, dot: true, t: false,
+  color: [10, 20, 30, 200], outlineColor: [1, 2, 3, 255], outlineMode: 1, thickness: 2,
+  gap: -4, length: 6, spreadLimit: 100, splitDistance: 7, inner: 50, outer: 20, ratio: 30,
+  scopeUsesColor: true, scopeDot: 90,
+};
+
+test("cappedSizes lists the sizes a conversion pushes past CS2's limits", () => {
+  // Sample E: CS2 itself capped gap, length and thickness when it imported this code at 1440.
+  const e = Core.decodeCrosshairCode(IN_GAME[4].code);
+  assert.deepEqual(Core.cappedSizes(e, 1440), [
+    { key: "gap", from: -1000, wanted: -4000, value: -3840, drawn: true },
+    { key: "length", from: 70, wanted: 280, value: 255, drawn: true },
+    { key: "thickness", from: 9, wanted: 36, value: 32, drawn: true },
+  ]);
+  const converted = Core.convertToHeight(e, 1440);
+  for (const { key, value } of Core.cappedSizes(e, 1440)) assert.equal(converted[key], value, key);
+
+  // Nothing is capped without a conversion, or when everything fits.
+  assert.deepEqual(Core.cappedSizes(e, null), []);
+  assert.deepEqual(Core.cappedSizes(e, 360), []);
+  assert.deepEqual(Core.cappedSizes(e, 720), []);
+
+  // Split distance and spread limit only show on the styles that use them.
+  const wide = { ...SIZES, splitDistance: 100, spreadLimit: 200 };
+  const drawn = (style) =>
+    Core.cappedSizes(Core.decodeCrosshairCode(buildCode({ ...wide, style })), 2160).map(({ key, drawn }) => [key, drawn]);
+  assert.deepEqual(drawn(2), [["splitDistance", true], ["spreadLimit", true]], "Dynamic Cross (Legacy) uses both");
+  assert.deepEqual(drawn(0), [["splitDistance", false], ["spreadLimit", true]], "other dynamic styles use the spread limit");
+  assert.deepEqual(drawn(7), [["splitDistance", false], ["spreadLimit", true]]);
+  assert.deepEqual(drawn(4), [["splitDistance", false], ["spreadLimit", false]], "static styles use neither");
+  assert.deepEqual(drawn(8), [["splitDistance", false], ["spreadLimit", false]]);
+});
+
+test("readTargetHeight accepts whole pixel heights in range; empty means no conversion", () => {
+  for (const empty of ["", "   ", undefined, null]) {
+    assert.deepEqual(Core.readTargetHeight(empty), { height: null, invalid: false });
+  }
+  assert.deepEqual(Core.readTargetHeight("1440"), { height: 1440, invalid: false });
+  assert.deepEqual(Core.readTargetHeight(" 1440p "), { height: 1440, invalid: false });
+  assert.deepEqual(Core.readTargetHeight("2160 px"), { height: 2160, invalid: false });
+  assert.deepEqual(Core.readTargetHeight(String(Core.MIN_HEIGHT)), { height: Core.MIN_HEIGHT, invalid: false });
+  assert.deepEqual(Core.readTargetHeight(String(Core.MAX_HEIGHT)), { height: Core.MAX_HEIGHT, invalid: false });
+  for (const bad of ["14", "239", String(Core.MAX_HEIGHT + 1), "1440.5", "-1080", "1e3", "abc", "1440x", "1 440"]) {
+    assert.deepEqual(Core.readTargetHeight(bad), { height: null, invalid: true }, bad);
+  }
+});
+
+test("converting doubles or halves the sizes and leaves everything else alone", () => {
+  const settings = Core.decodeCrosshairCode(buildCode(SIZES));
+  const before = JSON.parse(JSON.stringify(settings));
+
+  const up = Core.convertToHeight(settings, 2160);
+  assert.deepEqual(settings, before, "the input is not modified");
+  assert.notEqual(up.color, settings.color, "arrays are copies");
+  assert.deepEqual([up.gap, up.length, up.thickness, up.splitDistance, up.spreadLimit], [-8, 12, 4, 14, 200]);
+  assert.equal(up.screenHeight, 2160);
+  assert.equal(up.sourceHeight, 1080);
+  const sizes = ["gap", "length", "thickness", "splitDistance", "spreadLimit", "screenHeight", "sourceHeight"];
+  const without = (s) => Object.fromEntries(Object.entries(s).filter(([key]) => !sizes.includes(key)));
+  assert.deepEqual(without(up), without(settings), "colors, alphas, flags, style and outline mode are untouched");
+
+  const down = Core.convertToHeight(settings, 540);
+  assert.deepEqual(
+    [down.gap, down.length, down.thickness, down.splitDistance, down.spreadLimit, down.screenHeight],
+    [-2, 3, 1, 4, 50, 540],
+    "split distance 3.5 rounds away from zero"
+  );
+
+  // and back again, where the math is exact
+  const { sourceHeight: kept, ...back } = Core.convertToHeight(up, 1080);
+  assert.equal(kept, 1080, "sourceHeight stays the height stored in the code");
+  assert.deepEqual(back, settings);
+});
+
+test("no target, an invalid target or the stored height changes nothing", () => {
+  const settings = Core.decodeCrosshairCode(buildCode(SIZES));
+  for (const target of [null, undefined, NaN, 1080, 100, 99999, 1440.5, "1440"]) {
+    const { sourceHeight, ...values } = Core.convertToHeight(settings, target);
+    assert.deepEqual(values, settings, String(target));
+    assert.equal(sourceHeight, 1080);
+  }
+});
+
+test("converted sizes stay within the commands' limits, and a size that isn't 0 never becomes 0", () => {
+  const big = Core.decodeCrosshairCode(buildCode({ ...SIZES, height: 240, gap: 3000, length: 200, thickness: 30, splitDistance: 100, spreadLimit: 100 }));
+  const up = Core.convertToHeight(big, 4320);
+  assert.deepEqual([up.gap, up.length, up.thickness, up.splitDistance, up.spreadLimit], [3840, 255, 32, 127, 255]);
+  const negative = Core.decodeCrosshairCode(buildCode({ ...SIZES, height: 240, gap: -3000 }));
+  assert.equal(Core.convertToHeight(negative, 4320).gap, -3840);
+
+  const thin = Core.decodeCrosshairCode(buildCode({ ...SIZES, height: 4320, thickness: 1, gap: -1, length: 1, splitDistance: 1, spreadLimit: 0 }));
+  const down = Core.convertToHeight(thin, 240);
+  assert.deepEqual([down.gap, down.length, down.thickness, down.splitDistance, down.spreadLimit], [-1, 1, 1, 1, 0]);
+
+  const zero = Core.decodeCrosshairCode(buildCode({ ...SIZES, gap: 0, length: 0, thickness: 0 }));
+  const zeroUp = Core.convertToHeight(zero, 2160);
+  assert.ok(Object.is(zeroUp.gap, 0), "0 stays 0 (not -0)");
+  assert.deepEqual([zeroUp.length, zeroUp.thickness], [0, 0]);
+});
+
+test("variables follow the converted settings; $SourceHeight$ is the height stored in the code", () => {
+  const settings = Core.decodeCrosshairCode(buildCode(SIZES));
+  const v = Core.variableValues(Core.convertToHeight(settings, 2160), "CODE");
+  assert.deepEqual([v.Height, v.SourceHeight, v.Gap, v.Length, v.Thickness, v.Code], ["2160", "1080", "-8", "12", "4", "CODE"]);
+  const plain = Core.variableValues(settings, "CODE");
+  assert.deepEqual([plain.Height, plain.SourceHeight], ["1080", "1080"]);
+});
+
+// ---------------------------------------------------------------------
+// Crosshair cfg files
+// ---------------------------------------------------------------------
+
+test("COMMAND_NAMES lists the 23 commands in the order they are written", () => {
+  const lines = Core.crosshairToConVars(Core.decodeCrosshairCode(EXAMPLE_1080));
+  assert.deepEqual(Core.COMMAND_NAMES, lines.map((line) => line.split(" ")[0]));
+  assert.equal(Core.COMMAND_NAMES.length, 23);
+});
+
+test("findShareCodes finds valid codes anywhere in a text, once each", () => {
+  const text = `// made by someone\necholn " Code:  ${EXAMPLE_1080}"\nalias x "${EXAMPLE_2880}"\n${EXAMPLE_1080}`;
+  assert.deepEqual(Core.findShareCodes(text), [EXAMPLE_1080, EXAMPLE_2880]);
+  // a checksum that doesn't match, codes glued to other letters, a cut-off code
+  const broken = "CSpaXv3qwO6AH2YteNLU7sPU4StvHNSjdBVG5e2SVzHKKc";
+  assert.deepEqual(Core.findShareCodes(`${broken} x${EXAMPLE_1080} ${EXAMPLE_1080}9 ${EXAMPLE_1080.slice(0, 40)}`), []);
+  assert.deepEqual(Core.findShareCodes(""), []);
+  assert.deepEqual(Core.findShareCodes(null), []);
+});
+
+test("parseCfgFile splits a file into header, commands and kept lines, and buildCfgFile writes it back", () => {
+  const conVars = Core.crosshairToConVars(Core.decodeCrosshairCode(EXAMPLE_1080));
+  const file = [
+    'echoln "       "',
+    `echoln " Code:  ${EXAMPLE_1080}"`,
+    "",
+    conVars[0],
+    "  cl_crosshair_gap 3 // tight",
+    ...conVars.slice(1).filter((line) => !line.startsWith("cl_crosshair_gap ")),
+    "cl_crosshair_sniper_width 1",
+    'bind "f" "+lookatweapon"',
+    "",
+  ].join("\r\n");
+
+  const parsed = Core.parseCfgFile("\uFEFF" + file);
+  assert.equal(parsed.code, EXAMPLE_1080);
+  assert.equal(parsed.decoded.screenHeight, 1080);
+  assert.deepEqual(parsed.otherCodes, []);
+  assert.equal(parsed.header, `echoln "       "\necholn " Code:  ${EXAMPLE_1080}"\n`);
+  assert.deepEqual(parsed.rest, ["cl_crosshair_sniper_width 1", 'bind "f" "+lookatweapon"', ""]);
+  assert.deepEqual(parsed.differing, []);
+  assert.deepEqual(parsed.otherCrosshairLines, [
+    { text: "cl_crosshair_sniper_width 1", names: ["cl_crosshair_sniper_width"], sets: [] },
+  ]);
+
+  assert.equal(
+    Core.buildCfgFile({ header: parsed.header, conVars, rest: parsed.rest }),
+    ['echoln "       "', `echoln " Code:  ${EXAMPLE_1080}"`, "", ...conVars, "cl_crosshair_sniper_width 1", 'bind "f" "+lookatweapon"', ""].join("\n")
+  );
+  assert.equal(Core.buildCfgFile({ header: "", conVars: ["cl_a 1"], rest: ["x"] }), "cl_a 1\nx");
+  assert.equal(Core.buildCfgFile({ header: "a\r\nb", conVars: ["cl_a 1"] }), "a\nb\ncl_a 1");
+});
+
+test("parseCfgFile: files from elsewhere, differing values, several codes, no commands, no code", () => {
+  const file = [
+    "// my crosshair " + EXAMPLE_2880,
+    "// old one " + EXAMPLE_1080,
+    '"cl_crosshair_gap" "5";',
+    "cl_crosshair_length 12",
+    "cl_crosshaircolor_r 0; cl_crosshaircolor_g 0",
+  ].join("\n");
+  const parsed = Core.parseCfgFile(file);
+  assert.equal(parsed.code, EXAMPLE_2880, "the first valid code is used");
+  assert.deepEqual(parsed.otherCodes, [EXAMPLE_1080]);
+  assert.equal(parsed.header, `// my crosshair ${EXAMPLE_2880}\n// old one ${EXAMPLE_1080}`);
+  assert.deepEqual(
+    parsed.differing,
+    [{ name: "cl_crosshair_gap", file: "5", code: "534" }],
+    "the code's gap is 534; its length 12 matches"
+  );
+  assert.deepEqual(parsed.rest, ["cl_crosshaircolor_r 0; cl_crosshaircolor_g 0"]);
+  assert.deepEqual(
+    parsed.otherCrosshairLines,
+    [{ text: "cl_crosshaircolor_r 0; cl_crosshaircolor_g 0", names: ["cl_crosshaircolor_r", "cl_crosshaircolor_g"], sets: ["cl_crosshaircolor_r", "cl_crosshaircolor_g"] }],
+    "a line with several commands is kept, and the commands this tool writes are named"
+  );
+
+  const onlyCode = Core.parseCfgFile(`echo "${EXAMPLE_1080}"\n\n`);
+  assert.equal(onlyCode.header, `echo "${EXAMPLE_1080}"`);
+  assert.deepEqual(onlyCode.rest, []);
+  assert.equal(
+    Core.buildCfgFile({ header: onlyCode.header, conVars: ["cl_a 1"], rest: onlyCode.rest }),
+    `echo "${EXAMPLE_1080}"\ncl_a 1`
+  );
+
+  assert.deepEqual(Core.parseCfgFile("cl_crosshair_gap 1\nno code here"), { error: "no share code found" });
+  assert.deepEqual(Core.parseCfgFile(""), { error: "no share code found" });
+});
+
+test("parseCfgFile: true and false match 1 and 0, as the game lists on/off commands", () => {
+  const ON_OFF = ["cl_crosshair_recoil", "cl_crosshair_t", "cl_crosshairdot", "cl_ironsight_usecrosshaircolor"];
+  const conVars = Core.crosshairToConVars(Core.decodeCrosshairCode(EXAMPLE_1080));
+  // Written the way `find cl_crosshair` prints them: true/false, with two commands codes don't store.
+  const asListed = conVars.map((line) => {
+    const [name, value] = line.split(" ");
+    return ON_OFF.includes(name) ? `${name} ${value === "1" ? "true" : "false"}` : line;
+  });
+  const file = [`echoln "Code: ${EXAMPLE_1080}"`, ...asListed, "cl_crosshair_friendly_warning 0", "cl_crosshair_sniper_width 1"].join("\n");
+  const parsed = Core.parseCfgFile(file);
+  assert.deepEqual(parsed.differing, [], "true/false are the same values as 1/0");
+  assert.deepEqual(
+    parsed.otherCrosshairLines.map((line) => [line.names, line.sets]),
+    [[["cl_crosshair_friendly_warning"], []], [["cl_crosshair_sniper_width"], []]]
+  );
+
+  // A value that really is different is still reported, as written in the file.
+  const dotOff = asListed.find((line) => line.startsWith("cl_crosshairdot "));
+  const flipped = dotOff.endsWith("true") ? "cl_crosshairdot False" : "cl_crosshairdot TRUE";
+  const changed = Core.parseCfgFile(file.replace(dotOff, flipped));
+  assert.deepEqual(changed.differing, [
+    { name: "cl_crosshairdot", file: flipped.split(" ")[1], code: dotOff.endsWith("true") ? "1" : "0" },
+  ]);
+  // A command with no value doesn't set anything, so it doesn't count as 0.
+  const noValue = Core.parseCfgFile(file.replace(/cl_crosshair_gap \S+/, "cl_crosshair_gap"));
+  assert.deepEqual(noValue.differing.map((d) => [d.name, d.file]), [["cl_crosshair_gap", ""]]);
+});
+
+test("makeZip stores files that a ZIP reader can list and read back", () => {
+  const zip = Core.makeZip(
+    [
+      { name: "check.cfg", content: "123456789" },
+      { name: "ñame é.cfg", content: "line 1\nline 2" },
+    ],
+    new Date(2026, 11, 22, 13, 45, 30)
+  );
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const end = zip.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50);
+  assert.equal(view.getUint16(end + 10, true), 2);
+  let at = view.getUint32(end + 16, true);
+  assert.equal(at + view.getUint32(end + 12, true), end);
+
+  const decoder = new TextDecoder();
+  const entries = [];
+  for (let i = 0; i < 2; i++) {
+    assert.equal(view.getUint32(at, true), 0x02014b50);
+    const nameLength = view.getUint16(at + 28, true);
+    const size = view.getUint32(at + 24, true);
+    const local = view.getUint32(at + 42, true);
+    assert.equal(view.getUint32(local, true), 0x04034b50);
+    const dataStart = local + 30 + view.getUint16(local + 26, true);
+    entries.push({
+      name: decoder.decode(zip.subarray(at + 46, at + 46 + nameLength)),
+      crc: view.getUint32(at + 16, true),
+      text: decoder.decode(zip.subarray(dataStart, dataStart + size)),
+      time: view.getUint16(at + 12, true),
+      date: view.getUint16(at + 14, true),
+    });
+    at += 46 + nameLength;
+  }
+  assert.deepEqual(entries.map((e) => e.name), ["check.cfg", "ñame é.cfg"]);
+  assert.deepEqual(entries.map((e) => e.text), ["123456789", "line 1\nline 2"]);
+  assert.equal(entries[0].crc, 0xcbf43926, "the standard CRC-32 check value");
+  assert.equal(entries[0].time, (13 << 11) | (45 << 5) | 15);
+  assert.equal(entries[0].date, ((2026 - 1980) << 9) | (12 << 5) | 22);
 });

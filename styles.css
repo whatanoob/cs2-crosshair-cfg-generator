@@ -975,3 +975,779 @@ textarea:focus-visible,
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+[hidden] {
+  display: none !important;
+}
+
+/* Header: the button that opens the crosshair files window */
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+.header-actions {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.header-actions .secondary-btn {
+  padding: 8px 14px;
+  font-size: 0.86rem;
+}
+
+/* Target screen height */
+.height-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+input.height-input {
+  width: 8.5em;
+}
+
+.unit {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+/* Crosshair files window */
+body:has(.batch-dialog[open]) {
+  overflow: hidden;
+}
+
+.batch-dialog {
+  width: min(1560px, calc(100vw - 32px));
+  height: min(960px, calc(100vh - 32px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  color-scheme: dark; /* dark native scrollbars and controls */
+}
+
+.batch-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.batch-dialog::backdrop {
+  background: rgba(5, 8, 11, 0.72);
+}
+
+.batch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+}
+
+.batch-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.batch-title-wrap h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  padding: 0 18px 12px;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.batch-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.batch-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.batch-target input.height-input {
+  width: 6.5em;
+  padding: 6px 9px;
+  font-size: 0.86rem;
+}
+
+/* Segmented buttons (view, rows) */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.seg-label {
+  padding: 0 9px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.seg-btn {
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  border-left: 1px solid var(--input-border);
+  border-radius: 0;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+}
+
+.seg-btn:first-child {
+  border-left: 0;
+}
+
+.seg-btn:hover {
+  color: var(--accent);
+}
+
+.seg-btn[aria-pressed="true"] {
+  background: var(--warn-bg);
+  color: var(--accent);
+}
+
+.seg-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.batch-notice {
+  padding: 10px 18px 0;
+}
+
+.batch-notice:empty {
+  display: none;
+}
+
+/* The scrolling area. Its children carry their own padding, so sticky table headers sit flush. */
+.batch-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.batch-body.is-drop {
+  outline: 2px dashed var(--accent);
+  outline-offset: -8px;
+  background: rgba(229, 153, 52, 0.04);
+}
+
+.batch-empty {
+  margin: 16px 18px;
+  min-height: calc(100% - 32px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  border: 2px dashed var(--input-border);
+  border-radius: 10px;
+}
+
+.batch-empty p {
+  margin: 0;
+}
+
+.inline-link {
+  padding: 0;
+  font-size: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.batch-check {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.batch-remove {
+  width: 27px;
+  height: 27px;
+  color: var(--err);
+  font-size: 0.8rem;
+}
+
+.batch-remove:hover {
+  border-color: var(--err);
+  background: rgba(248, 81, 73, 0.12);
+  color: var(--err);
+}
+
+.row-btn {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  padding: 4px 10px;
+  font-size: 0.76rem;
+}
+
+.row-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.edited-badge,
+.capped-badge {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  padding: 1px 6px;
+}
+
+.capped-badge {
+  cursor: help;
+  font-weight: 400;
+  color: var(--err);
+  background: rgba(248, 81, 73, 0.12);
+  border-color: rgba(248, 81, 73, 0.45);
+}
+
+.is-converted {
+  color: var(--accent);
+}
+
+/* Details view */
+.batch-details {
+  padding: 0 18px 16px;
+}
+
+.batch-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.batch-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  padding: 12px 10px 8px;
+  border-bottom: 1px solid var(--panel-border);
+  text-align: left;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.batch-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(39, 50, 63, 0.6);
+  vertical-align: middle;
+}
+
+.batch-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.batch-table tr.is-selected {
+  background: rgba(229, 153, 52, 0.05);
+}
+
+.batch-table .col-check {
+  width: 34px;
+}
+
+.batch-table td.col-file {
+  max-width: 22em;
+}
+
+.batch-file-name {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 6px;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+/* The code column gives way first on narrow windows (full code on hover). */
+.batch-table td.col-code {
+  width: 30%;
+  max-width: 0;
+}
+
+.batch-table .col-code code {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.76rem;
+}
+
+.batch-table .col-height {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-table td.col-modified {
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Files that were just added or replaced, and a notice that was just updated */
+@keyframes row-flash {
+  0% {
+    background: rgba(229, 153, 52, 0.24);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+.batch-table tr.is-flash td {
+  animation: row-flash 1.6s ease-out;
+}
+
+@keyframes notice-flash {
+  0% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.batch-notice.is-flash {
+  animation: notice-flash 0.6s ease-out;
+}
+
+.batch-table td.col-notes {
+  min-width: 14em;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.col-notes .note {
+  display: block;
+}
+
+.col-notes .note + .note {
+  margin-top: 3px;
+}
+
+/* Notes by level, in both views: info grey, warn orange, problem red */
+.note-info {
+  color: var(--muted);
+}
+
+.note-warn {
+  color: var(--accent);
+}
+
+.note-problem {
+  color: var(--err);
+}
+
+.col-notes .diff-toggle {
+  margin-top: 6px;
+}
+
+/* A file's row with its differences panel open, and the panel's own row */
+.batch-table tr.has-diff td {
+  border-bottom-color: transparent;
+}
+
+.batch-table tbody tr.batch-diff-row:hover {
+  background: transparent;
+}
+
+.batch-table tr.batch-diff-row > td {
+  padding: 0 10px 14px 44px;
+}
+
+/* The differences panel, in a Details row or a Grid card */
+.batch-diff {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  max-width: 72em;
+  padding: 10px 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  font-size: 0.8rem;
+}
+
+.diff-heading {
+  margin: 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.diff-heading:not(:first-child) {
+  margin-top: 6px;
+}
+
+.batch-diff .diff-table {
+  border-collapse: collapse;
+}
+
+.batch-diff .diff-table th {
+  position: static;
+  background: none;
+  border: 0;
+  padding: 0 18px 4px 0;
+  text-align: left;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.batch-diff .diff-table td {
+  padding: 3px 18px 3px 0;
+  border: 0;
+  vertical-align: top;
+}
+
+.batch-diff tr:hover {
+  background: none;
+}
+
+.batch-diff code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  color: var(--text);
+}
+
+.diff-old code,
+.diff-new code {
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.diff-old code {
+  color: #ffa198;
+  background: rgba(248, 81, 73, 0.14);
+}
+
+.diff-new code {
+  color: #7ee787;
+  background: rgba(63, 185, 80, 0.14);
+}
+
+.diff-none {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.diff-lines {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diff-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.diff-lines code {
+  overflow-wrap: anywhere;
+}
+
+.diff-why {
+  color: var(--muted);
+}
+
+.diff-why.is-warning {
+  color: var(--accent);
+}
+
+.batch-table td.col-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.col-actions > * + * {
+  margin-left: 6px;
+}
+
+.col-actions .batch-remove {
+  vertical-align: middle;
+}
+
+/* Grid view: cards flow down each column, then sideways */
+.batch-grid {
+  list-style: none;
+  margin: 0;
+  padding: 16px 18px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--rows, 1), auto);
+  grid-auto-columns: 360px;
+  gap: 12px;
+  align-items: start;
+  align-content: start;
+  width: max-content;
+  min-width: 100%;
+}
+
+.batch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px 10px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+}
+
+.batch-card.is-selected {
+  border-color: rgba(229, 153, 52, 0.4);
+}
+
+@keyframes card-flash {
+  0% {
+    box-shadow: 0 0 0 4px rgba(229, 153, 52, 0.6);
+  }
+  100% {
+    box-shadow: 0 0 0 4px rgba(229, 153, 52, 0);
+  }
+}
+
+.batch-card.is-flash {
+  animation: card-flash 1.4s ease-out;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 2px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  text-align: left;
+  font-size: 0.86rem;
+}
+
+.card-toggle:hover {
+  color: var(--accent);
+}
+
+.card-chevron {
+  flex: 0 0 auto;
+  display: inline-block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  transition: transform 0.15s ease;
+}
+
+.is-collapsed .card-chevron {
+  transform: rotate(-90deg);
+}
+
+.card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 22px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.card-height {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-meta code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem;
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.card-editor {
+  resize: vertical;
+  padding: 7px 9px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+.card-notes {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.card-commands summary,
+.card-diff summary {
+  cursor: pointer;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.card-commands summary:hover,
+.card-diff summary:hover {
+  color: var(--text);
+}
+
+.card-diff .batch-diff {
+  margin-top: 6px;
+  padding: 8px 10px;
+}
+
+/* Cards are narrow: each command's name sits on its own row, above its values */
+.batch-diff .diff-table.is-compact th,
+.batch-diff .diff-table.is-compact td {
+  padding-right: 12px;
+}
+
+.batch-diff .diff-table.is-compact th[scope="rowgroup"] {
+  padding: 8px 0 2px;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.batch-diff .diff-table.is-compact th[scope="rowgroup"] code {
+  overflow-wrap: anywhere;
+}
+
+.card-commands pre {
+  margin: 6px 0 0;
+  max-height: 14em;
+  overflow: auto;
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.batch-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.batch-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#batch-save-status {
+  flex: 1 1 auto;
+  text-align: right;
+}
+
+#batch-save-status:empty {
+  display: none;
+}
+
+.batch-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .batch-card.is-flash {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(229, 153, 52, 0.5);
+  }
+
+  .batch-table tr.is-flash td {
+    animation: none;
+    background: rgba(229, 153, 52, 0.12);
+  }
+
+  .batch-notice.is-flash {
+    animation: none;
+  }
+
+  .card-chevron {
+    transition: none;
+  }
+}
