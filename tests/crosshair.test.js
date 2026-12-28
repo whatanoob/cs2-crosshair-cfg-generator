@@ -219,6 +219,7 @@ test("variable values come from the decoded code, plus the date", () => {
   assert.deepEqual(v, {
     Date: "2026-12-09",
     Code: EXAMPLE_2880,
+    SourceCode: EXAMPLE_2880,
     Height: "2880",
     SourceHeight: "2880",
     Style: "8",
@@ -318,20 +319,20 @@ test("default fields: ordinary fields, with variables where the code supplies th
   assert.equal(by("name").prefix, "Crosshair: ");
   assert.equal(by("name").hint, "Crosshair name (also names the file)");
   assert.equal(by("setpos").prefix, "");
-  // code and resolution are not special: just fields whose text uses variables
+  // code and resolution are fields whose text uses variables
   assert.deepEqual(
     { prefix: by("code").prefix, value: by("code").value, mode: by("code").mode, locked: by("code").locked, wait: by("code").waitForVars },
     { prefix: "Code: ", value: "$Code$", mode: "echo", locked: true, wait: true }
   );
   assert.deepEqual(
     { prefix: by("resolution").prefix, value: by("resolution").value, mode: by("resolution").mode, locked: by("resolution").locked, wait: by("resolution").waitForVars },
-    { prefix: "Resolution: ", value: "x$Height$", mode: "echo", locked: true, wait: true }
+    { prefix: "Resolution: ", value: "$Height$p", mode: "echo", locked: true, wait: true }
   );
-  assert.equal(by("resolution").hint, "Fills in from the share code", "the explanation no longer suggests typing a resolution");
-  // say_team is an ordinary as-typed field: it just has "say_team " as its prefix
+  assert.equal(by("resolution").hint, "Fills in from the share code");
+  // say_team is an as-typed field with "say_team " as its prefix
   assert.deepEqual({ prefix: by("say_team").prefix, mode: by("say_team").mode, locked: by("say_team").locked }, { prefix: "say_team ", mode: "raw", locked: false });
   assert.equal(by("lineup").mode, "echo");
-  // the blank lines are plain locked "as typed" fields, nothing more
+  // the blank lines are locked as-typed fields
   for (const id of ["blank_top", "blank_bottom"]) {
     assert.deepEqual(
       { prefix: by(id).prefix, mode: by(id).mode, locked: by(id).locked, value: by(id).value },
@@ -478,7 +479,7 @@ test("generateCfgText with the default fields", () => {
     'echoln "       "',
     'echoln "Crosshair: window"',
     `echoln "Code: ${EXAMPLE_1080}"`,
-    'echoln "Resolution: x1080"',
+    'echoln "Resolution: 1080p"',
     'echoln "       "',
     "cl_x 1",
   ]);
@@ -638,12 +639,6 @@ test("presets file: export, import, merge", () => {
   assert.deepEqual([over.added, over.replaced, over.skipped, over.presets.length], [0, 1, 1, Core.MAX_PRESETS]);
 });
 
-test("exec command, subfolder and old per-line APIs are gone", () => {
-  for (const name of ["buildExecCommand", "parseRelativeCfgPath", "normalizeOrder", "normalizeModes", "normalizePrefixes", "sanitizeCustomLines", "FIELD_IDS"]) {
-    assert.equal(Core[name], undefined, name);
-  }
-});
-
 // ---------------------------------------------------------------------
 // Converting to another screen height
 // IN_GAME holds values CS2 produced when these codes were imported at a screen
@@ -777,12 +772,141 @@ test("converted sizes stay within the commands' limits, and a size that isn't 0 
   assert.deepEqual([zeroUp.length, zeroUp.thickness], [0, 0]);
 });
 
-test("variables follow the converted settings; $SourceHeight$ is the height stored in the code", () => {
-  const settings = Core.decodeCrosshairCode(buildCode(SIZES));
-  const v = Core.variableValues(Core.convertToHeight(settings, 2160), "CODE");
-  assert.deepEqual([v.Height, v.SourceHeight, v.Gap, v.Length, v.Thickness, v.Code], ["2160", "1080", "-8", "12", "4", "CODE"]);
-  const plain = Core.variableValues(settings, "CODE");
-  assert.deepEqual([plain.Height, plain.SourceHeight], ["1080", "1080"]);
+test("variables follow the converted settings; $SourceHeight$ and $SourceCode$ are what was pasted", () => {
+  const code = buildCode(SIZES);
+  const settings = Core.decodeCrosshairCode(code);
+  const v = Core.variableValues(Core.convertToHeight(settings, 2160), code);
+  assert.deepEqual([v.Height, v.SourceHeight, v.Gap, v.Length, v.Thickness], ["2160", "1080", "-8", "12", "4"]);
+  assert.equal(v.Code, Core.convertCode(code, 2160), "$Code$ is the code for the converted crosshair");
+  assert.equal(v.SourceCode, code);
+  const plain = Core.variableValues(settings, code);
+  assert.deepEqual([plain.Height, plain.SourceHeight, plain.Code, plain.SourceCode], ["1080", "1080", code, code]);
+  // Text that isn't a valid code is passed through.
+  assert.equal(Core.variableValues(Core.convertToHeight(settings, 2160), "CODE").Code, "CODE");
+});
+
+// The 32 bytes of a code, and a code from 32 bytes, written separately from crosshair.js.
+function bytesOf(code) {
+  let n = 0n;
+  for (let i = code.length - 1; i >= 2; i--) n = n * 57n + BigInt(Core.ALPHABET.indexOf(code[i]));
+  const bytes = [];
+  for (let i = 0; i < 32; i++) {
+    bytes.unshift(Number(n & 255n));
+    n >>= 8n;
+  }
+  return bytes;
+}
+
+function codeFromBytes(bytes) {
+  const b = bytes.slice();
+  b[0] = b.slice(1).reduce((sum, x) => sum + x, 0) % 256;
+  let n = 0n;
+  for (const byte of b) n = (n << 8n) | BigInt(byte);
+  let out = "";
+  for (let i = 0; i < 44; i++) {
+    out += Core.ALPHABET[Number(n % 57n)];
+    n /= 57n;
+  }
+  return "CS" + out;
+}
+
+test("convertCode gives the code for the converted crosshair", () => {
+  for (const sample of IN_GAME) {
+    const converted = Core.convertCode(sample.code, sample.target);
+    assert.match(converted, /^CS[A-Za-z0-9]{44}$/);
+    const { sourceHeight, ...expected } = Core.convertToHeight(Core.decodeCrosshairCode(sample.code), sample.target);
+    assert.deepEqual(Core.decodeCrosshairCode(converted), expected, sample.code);
+  }
+  // Nothing to convert: the code itself, trimmed. Not a code: null.
+  const code = buildCode(SIZES);
+  for (const target of [null, undefined, 1080, 100, 99999, 1440.5]) assert.equal(Core.convertCode(` ${code} `, target), code, String(target));
+  assert.equal(Core.convertCode("CSnope", 1440), null);
+  assert.equal(Core.convertCode(EXAMPLE_1080.slice(0, -1) + "Q", 1440), null, "a checksum that doesn't match");
+});
+
+test("convertCode changes only the height, the five sizes and the checksum", () => {
+  // Every byte the decoder doesn't read, and the bits that share a byte with a size, are set.
+  const bytes = bytesOf(buildCode({ ...SIZES, outlineMode: 2, inner: 51, gap: -300 }));
+  for (let i = 23; i < 32; i++) bytes[i] = 200 + i;
+  const code = codeFromBytes(bytes);
+  assert.ok(Core.decodeCrosshairCode(code), "the test code is valid");
+
+  const converted = Core.convertCode(code, 2160);
+  const after = bytesOf(converted);
+  const changed = [0, 2, 3, 13, 14, 15, 16, 17, 18];
+  for (let i = 0; i < 32; i++) {
+    if (!changed.includes(i)) assert.equal(after[i], bytes[i], `byte ${i}`);
+  }
+  assert.equal(after[2] | (after[3] << 8), 2160, "the stored height");
+  assert.equal(after[13] >> 6, 2, "the outline mode shares a byte with the thickness");
+  assert.equal(after[13] & 63, 4, "thickness 2 -> 4");
+  assert.equal(((after[14] | (after[15] << 8)) << 16) >> 16, -600, "gap -300 -> -600");
+  assert.equal(after[18] >> 7, 1, "the inner split alpha's lowest bit shares a byte with the split distance");
+  assert.equal(after[18] & 127, 14, "split distance 7 -> 14");
+  assert.deepEqual([after[16], after[17]], [12, 200], "length and spread limit");
+
+  // Going back where the maths is exact gives the same code.
+  assert.equal(Core.convertCode(converted, 1080), code);
+});
+
+test("rewriteForHeight changes the share code, and the height in text but not in commands", () => {
+  const code = EXAMPLE_1080;
+  const newCode = Core.convertCode(code, 1440);
+  const cases = [
+    [`echoln "Code: ${code}"`, `echoln "Code: ${newCode}"`],
+    [`say_team "${code}" // ${code}`, `say_team "${newCode}" // ${newCode}`],
+    [`alias x "${code}"`, `alias x "${newCode}"`, "the code changes anywhere"],
+    ['echoln "Resolution: 1920x1080"', 'echoln "Resolution: 1920x1440"'],
+    ['echoln "Resolution: x1080"', 'echoln "Resolution: x1440"'],
+    ['echoln "Resolution: 1080p"', 'echoln "Resolution: 1440p"'],
+    ['echoln "Resolution: 1080p (any width)"', 'echoln "Resolution: 1440p (any width)"'],
+    ['echoln "Res Height: 1080"', 'echoln "Res Height: 1440"'],
+    ["// made for 1080p, 1080px or 1080 px.", "// made for 1440p, 1440px or 1440 px."],
+    ["// 1920 x 1080, 1920×1080 and 1920X1080", "// 1920 x 1440, 1920×1440 and 1920X1440"],
+    ["// setpos 1080.000000 -1080.5 0.1080 11080 10800", null, "decimals, negatives and longer numbers"],
+    ['echoln "Crosshair: Spawn1080 Spawn_1080 box1080"', null, "part of a word"],
+    ['echoln "1080x810 and 1080 x 810"', null, "a width, not a height"],
+    ["fps_max 1080", null, "a command's value"],
+    ["fps_max 1080 // at 1080", "fps_max 1080 // at 1440", "only the comment"],
+    ['say_team "at 1080"; fps_max 1080', 'say_team "at 1440"; fps_max 1080', "only the text command"],
+    ['echoln "see http://x/1080"', 'echoln "see http://x/1440"', "// inside quotes isn't a comment"],
+    ['bind f "say 1080"', null, "the text of a bound command isn't echo or say"],
+    ['"echoln" "1080"', '"echoln" "1440"'],
+    ["", null],
+  ];
+  const lines = cases.map(([before]) => before);
+  const { lines: out, changes } = Core.rewriteForHeight(lines, { code, newCode, from: 1080, to: 1440 });
+  cases.forEach(([before, after, why], i) => assert.equal(out[i], after ?? before, why || before));
+  assert.equal(changes.length, cases.filter(([, after]) => after !== null).length);
+  assert.deepEqual(changes[0], { before: lines[0], after: out[0], code: true, heights: 0 });
+  assert.deepEqual(changes[3], { before: lines[3], after: out[3], code: false, heights: 1 });
+  assert.deepEqual(changes.find((c) => c.before.startsWith("// made")).heights, 3);
+
+  // Without a conversion, nothing changes.
+  for (const options of [{ code, newCode: code, from: 1080, to: 1080 }, { code, newCode: code, from: 1080, to: null }]) {
+    assert.deepEqual(Core.rewriteForHeight(lines, options), { lines, changes: [] });
+  }
+});
+
+test("a converted file, opened again, matches its share code", () => {
+  // A file made at 1440, converted to 1080 the way the crosshair files window saves it.
+  const code = Core.convertCode(EXAMPLE_1080, 1440);
+  const header = ["// setpos 502.939392 -64.048767 -96.549866", `echoln "Code: ${code}"`, 'echoln "Resolution: 1920x1440"'];
+  const original = [...header, ...Core.crosshairToConVars(Core.decodeCrosshairCode(code)), "cl_crosshair_sniper_width 1"].join("\n");
+  const parsed = Core.parseCfgFile(original);
+  const options = { code: parsed.code, newCode: Core.convertCode(parsed.code, 1080), from: 1440, to: 1080 };
+  const saved = Core.buildCfgFile({
+    header: Core.rewriteForHeight(parsed.header.split("\n"), options).lines.join("\n"),
+    conVars: Core.crosshairToConVars(Core.convertToHeight(parsed.decoded, 1080)),
+    rest: Core.rewriteForHeight(parsed.rest, options).lines,
+  });
+
+  const again = Core.parseCfgFile(saved);
+  assert.equal(again.code, options.newCode);
+  assert.equal(again.decoded.screenHeight, 1080);
+  assert.deepEqual(again.differing, [], "the values in the file are the code's");
+  assert.equal(again.header.split("\n")[2], 'echoln "Resolution: 1920x1080"');
+  assert.equal(again.header.split("\n")[0], header[0], "coordinates are left alone");
 });
 
 // ---------------------------------------------------------------------
@@ -900,6 +1024,65 @@ test("parseCfgFile: true and false match 1 and 0, as the game lists on/off comma
   // A command with no value doesn't set anything, so it doesn't count as 0.
   const noValue = Core.parseCfgFile(file.replace(/cl_crosshair_gap \S+/, "cl_crosshair_gap"));
   assert.deepEqual(noValue.differing.map((d) => [d.name, d.file]), [["cl_crosshair_gap", ""]]);
+});
+
+// ---------------------------------------------------------------------
+// Folders
+// ---------------------------------------------------------------------
+
+test("files the system makes, and hidden ones, are ignored", () => {
+  for (const path of ["1920x1440/desktop.ini", "a/Thumbs.db", "a/b/.DS_Store", "x/._Default.cfg", ".git/config", "a/.hidden/x.cfg", "__MACOSX/a/x.cfg"]) {
+    assert.ok(Core.isIgnoredPath(path), path);
+  }
+  for (const path of ["Default.cfg", "1920x1440/mirage_t/colourful versions/Mirage_T_–_A&B.cfg", "a/notes.txt", "a/desktop.ini.bak"]) {
+    assert.ok(!Core.isIgnoredPath(path), path);
+  }
+});
+
+test("comparePaths lists a folder the way a file manager does", () => {
+  const paths = [
+    "1920x1440/Default.cfg",
+    "1920x1440/mirage_t/Mirage_T_–_Top_Mid.cfg",
+    "loose.cfg",
+    "1920x1440/dust2_t/Spawn12.cfg",
+    "1920x1440/dust2_t/spawn9.cfg",
+    "1920x1440/mirage_t/colourful versions/mirage_t/Mirage_T_–_Top_Mid.cfg",
+    "1920x1440/cache_t/Cache.cfg",
+    "Another.cfg",
+  ];
+  assert.deepEqual(paths.slice().sort(Core.comparePaths), [
+    "1920x1440/cache_t/Cache.cfg",
+    "1920x1440/dust2_t/spawn9.cfg",
+    "1920x1440/dust2_t/Spawn12.cfg",
+    "1920x1440/mirage_t/colourful versions/mirage_t/Mirage_T_–_Top_Mid.cfg",
+    "1920x1440/mirage_t/Mirage_T_–_Top_Mid.cfg",
+    "1920x1440/Default.cfg",
+    "Another.cfg",
+    "loose.cfg",
+  ]);
+});
+
+test("zipLayout puts files in their folders, inside the folder they were opened from", () => {
+  assert.deepEqual(Core.zipLayout(["1920x1440/dust2_t/a.cfg", "1920x1440/Default.cfg", "1920x1440/notes.txt"]), {
+    root: "1920x1440",
+    names: ["dust2_t/a.cfg", "Default.cfg", "notes.txt"],
+  });
+  // Files from two folders, or with files on their own, keep their whole paths.
+  assert.deepEqual(Core.zipLayout(["dust2_t/a.cfg", "mirage_t/b.cfg"]), { root: "", names: ["dust2_t/a.cfg", "mirage_t/b.cfg"] });
+  assert.deepEqual(Core.zipLayout(["1920x1440/a.cfg", "b.cfg"]), { root: "", names: ["1920x1440/a.cfg", "b.cfg"] });
+  assert.deepEqual(Core.zipLayout(["a.cfg", "b.cfg"]), { root: "", names: ["a.cfg", "b.cfg"] });
+  assert.deepEqual(Core.zipLayout([]), { root: "", names: [] });
+});
+
+test("zipFileName: the folder's name, with its height changed when converting", () => {
+  assert.equal(Core.zipFileName({ root: "1920x1440", sourceHeight: 1440, target: 1080 }), "1920x1080.zip");
+  assert.equal(Core.zipFileName({ root: "crosshairs 1440p", sourceHeight: 1440, target: 2160 }), "crosshairs 2160p.zip");
+  assert.equal(Core.zipFileName({ root: "my lineups", sourceHeight: 1440, target: 1080 }), "my lineups-1080p.zip");
+  assert.equal(Core.zipFileName({ root: "1920x1440", sourceHeight: null, target: 1080 }), "1920x1440-1080p.zip", "files for several heights");
+  assert.equal(Core.zipFileName({ root: "1920x1440", sourceHeight: 1440, target: null }), "1920x1440.zip", "no conversion");
+  assert.equal(Core.zipFileName({ root: "1920x1440", sourceHeight: 1440, target: 1440 }), "1920x1440.zip");
+  assert.equal(Core.zipFileName({ root: "", sourceHeight: 1440, target: 1080 }), "crosshairs-1080p.zip");
+  assert.equal(Core.zipFileName({ root: "", sourceHeight: 1440, target: null }), "crosshairs.zip");
 });
 
 test("makeZip stores files that a ZIP reader can list and read back", () => {

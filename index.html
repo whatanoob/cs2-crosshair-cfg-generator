@@ -201,6 +201,8 @@
       <div class="batch-tools">
         <button type="button" id="batch-add-btn" class="secondary-btn">Add files…</button>
         <input type="file" id="batch-file" accept=".cfg,.txt,text/plain" multiple hidden>
+        <button type="button" id="batch-folder-btn" class="secondary-btn" title="Opens every crosshair file in a folder and the folders in it, and saves them back into the same folders">Open folder…</button>
+        <input type="file" id="batch-folder" webkitdirectory multiple hidden>
         <label class="batch-target" for="batch-target">
           Convert to
           <input id="batch-target" type="text" inputmode="numeric" class="height-input mono-input" placeholder="height" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="batch-target-status">
@@ -230,8 +232,9 @@
 
     <div id="batch-body" class="batch-body">
       <div id="batch-empty" class="batch-empty">
-        <p><strong>Drop .cfg files here</strong> or <button type="button" id="batch-choose" class="link-btn inline-link">choose files</button>.</p>
-        <p class="hint">Any cfg file that contains a CS2 crosshair share code works, made with this tool or not.</p>
+        <p><strong>Drop .cfg files or a folder here</strong>, or choose <button type="button" id="batch-choose" class="link-btn inline-link">files</button> or <button type="button" id="batch-choose-folder" class="link-btn inline-link">a folder</button>.</p>
+        <p class="hint">Any cfg file that contains a CS2 crosshair share code works, made with this tool or not. A folder is saved back as a ZIP with the same folders in it.</p>
+        <p class="hint">Your browser may ask whether to “upload” a folder: the files are only read here, and nothing leaves your computer.</p>
       </div>
       <div id="batch-view"></div>
     </div>
@@ -246,6 +249,17 @@
       <div class="batch-actions">
         <button type="button" id="batch-remove-btn" class="secondary-btn">Remove selected</button>
         <button type="button" id="batch-save-btn" class="primary-btn">Save selected</button>
+      </div>
+      <!-- Files from opened folders that aren't crosshair files: the ZIP can take them along -->
+      <div id="batch-others" class="batch-others" hidden>
+        <label class="batch-others-label">
+          <input type="checkbox" id="batch-save-others" class="batch-check">
+          <span id="batch-others-text"></span>
+        </label>
+        <details class="batch-others-details">
+          <summary id="batch-others-summary">Which files?</summary>
+          <ul id="batch-others-list" class="batch-others-list"></ul>
+        </details>
       </div>
     </div>
   </dialog>

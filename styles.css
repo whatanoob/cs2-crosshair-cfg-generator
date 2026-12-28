@@ -164,6 +164,11 @@ input.input-invalid {
   color: var(--accent);
 }
 
+/* The part of a status line that went wrong */
+.status-problem {
+  color: var(--err);
+}
+
 .info-fieldset {
   border: 1px solid var(--panel-border);
   border-radius: 8px;
@@ -1321,6 +1326,19 @@ body:has(.batch-dialog[open]) {
   cursor: pointer;
 }
 
+/* The folder a file is in, above its name */
+.batch-folder,
+.card-folder {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.card-folder {
+  padding-left: 22px;
+}
+
 /* The code column gives way first on narrow windows (full code on hover). */
 .batch-table td.col-code {
   width: 30%;
@@ -1518,6 +1536,17 @@ body:has(.batch-dialog[open]) {
 
 .diff-lines code {
   overflow-wrap: anywhere;
+}
+
+/* A line as it is in the file, with the line that is saved under it */
+.diff-changes {
+  gap: 8px;
+}
+
+.diff-changes li {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
 }
 
 .diff-why {
@@ -1755,6 +1784,47 @@ body:has(.batch-dialog[open]) {
   display: flex;
   gap: 8px;
   margin-left: auto;
+}
+
+/* The files from opened folders that aren't crosshair files, on a line of their own */
+.batch-others {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  font-size: 0.82rem;
+}
+
+.batch-others[hidden] {
+  display: none;
+}
+
+.batch-others-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.batch-others-details summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.batch-others-details summary:hover {
+  color: var(--text);
+}
+
+.batch-others-list {
+  max-height: 7.5em;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  color: var(--muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

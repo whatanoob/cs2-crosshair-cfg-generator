@@ -19,11 +19,10 @@
   }
 
   /**
-   * Decodes a CS2 crosshair share code (CS + 44 base-57 chars).
+   * The 32 bytes a share code holds (CS, then 44 base-57 digits, lowest first),
+   * or null if it can't hold them. The checksum isn't checked here.
    */
-  function decodeCrosshairCode(rawCode) {
-    if (typeof rawCode !== "string") return null;
-    const code = rawCode.trim();
+  function codeBytes(code) {
     if (!CODE_RE.test(code)) return null;
 
     let acc = 0n;
@@ -40,6 +39,28 @@
       bytes[i] = Number(acc & 0xffn);
       acc >>= 8n;
     }
+    return bytes;
+  }
+
+  /** The share code that holds these 32 bytes: the reverse of codeBytes. */
+  function bytesToCode(bytes) {
+    let acc = 0n;
+    for (const byte of bytes) acc = (acc << 8n) | BigInt(byte);
+    let code = "CS";
+    for (let i = 0; i < 44; i++) {
+      code += ALPHABET[Number(acc % BASE)];
+      acc /= BASE;
+    }
+    return code;
+  }
+
+  /**
+   * Decodes a CS2 crosshair share code (CS + 44 base-57 chars).
+   */
+  function decodeCrosshairCode(rawCode) {
+    if (typeof rawCode !== "string") return null;
+    const bytes = codeBytes(rawCode.trim());
+    if (!bytes) return null;
 
     const rawHeight = bytes[2] | (bytes[3] << 8);
     if (
@@ -193,6 +214,34 @@
     return copy;
   }
 
+  /**
+   * The share code for the crosshair converted to targetHeight: the sizes as
+   * convertToHeight gives them, and targetHeight as the stored height, so the
+   * code matches the commands of a converted cfg. Only those bytes and the
+   * checksum change; every other byte stays as it was, including any this
+   * tool doesn't read. Without a valid target, or with the stored height as
+   * target, it is the code itself. null if the code isn't valid.
+   */
+  function convertCode(rawCode, targetHeight) {
+    const decoded = decodeCrosshairCode(rawCode);
+    if (!decoded) return null;
+    const code = rawCode.trim();
+    if (!isHeight(targetHeight) || targetHeight === decoded.screenHeight) return code;
+
+    const c = convertToHeight(decoded, targetHeight);
+    const bytes = codeBytes(code);
+    bytes[2] = targetHeight & 0xff;
+    bytes[3] = targetHeight >> 8;
+    bytes[13] = (bytes[13] & 0xc0) | c.thickness; // the top two bits are the outline mode
+    bytes[14] = c.gap & 0xff;
+    bytes[15] = (c.gap >> 8) & 0xff;
+    bytes[16] = c.length;
+    bytes[17] = c.spreadLimit;
+    bytes[18] = (bytes[18] & 0x80) | c.splitDistance; // the top bit belongs to the inner split alpha
+    bytes[0] = sumBytes(bytes.slice(1)) % 256;
+    return bytesToCode(bytes);
+  }
+
   // Which styles draw with the two dynamic sizes, from the game's help text:
   // split distance is for style 2 only; spread limit is for the dynamic styles
   // (0 Dynamic Cross, 1 Dynamic Circle, 2 Dynamic Cross (Legacy), 7 Dynamic Quad).
@@ -226,12 +275,13 @@
 
   // ---------------------------------------------------------------------
   // Variables: values stored in the crosshair code, usable in the text of a field
-  // as $Name$ (for example "x$Height$"). Names are not case-sensitive. Text that
+  // as $Name$ (for example "$Height$p"). Names are not case-sensitive. Text that
   // looks like a variable but isn't one of these stays as ordinary text.
   // ---------------------------------------------------------------------
 
   const VARIABLES = [
-    { name: "Code", description: "The crosshair share code" },
+    { name: "Code", description: "The crosshair share code (for the converted height when converting)" },
+    { name: "SourceCode", description: "The share code as pasted, before converting" },
     { name: "Height", description: "Screen height the cfg is for, in pixels (the converted height when converting)" },
     { name: "SourceHeight", description: "Screen height stored in the code, in pixels" },
     { name: "Style", description: "Crosshair style (cl_crosshairstyle)" },
@@ -258,13 +308,16 @@
   /**
    * The values the variables have: everything from the decoded code (null if
    * there is none yet), plus the date, which is always known. Pass converted
-   * settings (convertToHeight) so the sizes and $Height$ match the cfg.
+   * settings (convertToHeight) so the sizes and $Height$ match the cfg; code is
+   * the code as pasted, and $Code$ becomes the code for the settings' height.
    */
   function variableValues(settings, code, now = new Date()) {
     const values = { Date: formatDate(now) };
     if (!settings) return values;
+    const source = String(code ?? "");
     return Object.assign(values, {
-      Code: String(code ?? ""),
+      Code: convertCode(source, settings.screenHeight) ?? source,
+      SourceCode: source,
       Height: String(settings.screenHeight),
       SourceHeight: String(settings.sourceHeight ?? settings.screenHeight),
       Style: String(settings.style),
@@ -342,8 +395,8 @@
   //   value   the text itself; may contain variables such as $Code$ or $Height$
   //   waitForVars  with variables in the value: show/write the line only once
   //           every variable has a value
-  // No field is special: the code and resolution lines are simply fields whose
-  // value is $Code$ and x$Height$.
+  // The code and resolution lines are fields like any other, whose values are
+  // $Code$ and $Height$p.
   // ---------------------------------------------------------------------
 
   // echo    echoln "prefix value"
@@ -363,7 +416,7 @@
     { id: "blank_top", prefix: "", hint: "", mode: "raw", locked: true, waitForVars: false, value: BLANK_LINE },
     { id: "name", prefix: "Crosshair: ", hint: "Crosshair name (also names the file)", mode: "echo", locked: false, waitForVars: false, value: "" },
     { id: "code", prefix: "Code: ", hint: "Paste a share code above", mode: "echo", locked: true, waitForVars: true, value: "$Code$" },
-    { id: "resolution", prefix: "Resolution: ", hint: "Fills in from the share code", mode: "echo", locked: true, waitForVars: true, value: "x$Height$" },
+    { id: "resolution", prefix: "Resolution: ", hint: "Fills in from the share code", mode: "echo", locked: true, waitForVars: true, value: "$Height$p" },
     { id: "setpos", prefix: "", hint: "setpos \u2026 ; setang \u2026", mode: "echo", locked: false, waitForVars: false, value: "" },
     { id: "lineup", prefix: "Lineup: ", hint: "How to line up", mode: "echo", locked: false, waitForVars: false, value: "" },
     { id: "howto", prefix: "How: ", hint: "e.g. Jump-Throw", mode: "echo", locked: false, waitForVars: false, value: "" },
@@ -684,7 +737,9 @@
   // command was; every other line is kept, in order.
   // ---------------------------------------------------------------------
 
-  const MAX_CFG_FILES = 200;
+  // The files window rebuilds every row on a change: about half a second with
+  // 1000 files in Details, about a second in Grid.
+  const MAX_CFG_FILES = 1000;
   const MAX_CFG_FILE_BYTES = 1024 * 1024;
   const CODE_IN_TEXT_RE = new RegExp(`(?<![A-Za-z0-9])CS[${ALPHABET}]{44}(?![A-Za-z0-9])`, "g");
   const CROSSHAIR_LINE_RE = /^\s*"?(cl_crosshair|cl_ironsight)/i;
@@ -804,6 +859,164 @@
     return [...(top ? top.split("\n") : []), ...conVars, ...rest].join("\n");
   }
 
+  // The commands whose arguments are text: printed in the console or sent to chat.
+  const TEXT_COMMANDS = new Set(["echo", "echoln", "say", "say_team"]);
+
+  /**
+   * A cfg line split into its text (comments, and what echo, echoln, say and
+   * say_team print or send) and everything else: [{ text, isText }], which
+   * joined together give the line back.
+   */
+  function lineParts(line) {
+    const parts = [];
+    const add = (text, isText) => {
+      if (text) parts.push({ text, isText });
+    };
+    const addCommand = (command) => {
+      const word = /^(\s*"?)([A-Za-z_][A-Za-z0-9_]*)"?/.exec(command);
+      if (word && TEXT_COMMANDS.has(word[2].toLowerCase())) {
+        add(word[0], false);
+        add(command.slice(word[0].length), true);
+      } else {
+        add(command, false);
+      }
+    };
+    let start = 0;
+    let inQuote = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        inQuote = !inQuote;
+      } else if (!inQuote && ch === ";") {
+        addCommand(line.slice(start, i));
+        add(";", false);
+        start = i + 1;
+      } else if (!inQuote && ch === "/" && line[i + 1] === "/") {
+        addCommand(line.slice(start, i));
+        add(line.slice(i), true);
+        return parts;
+      }
+    }
+    addCommand(line.slice(start));
+    return parts;
+  }
+
+  /**
+   * A screen height written in text: 1440 on its own, after an x (1920x1440,
+   * x1440) or before p or px (1440p). Not when it is part of a longer number or
+   * a word (11440, Spawn1440, Spawn_1440), a decimal or negative number
+   * (1440.5, -1440), or the width in a resolution (1440x1080).
+   */
+  function heightInTextPattern(height) {
+    const word = String.raw`\p{L}\p{N}_`;
+    return new RegExp(
+      String.raw`(?:(?<![${word}.\-])|(?<=(?:^|[^\p{L}_])[xX]))${height}(?!\s*[xX×]\s*\d)(?=(?:px?)?(?![${word}]|\.\d))`,
+      "gu"
+    );
+  }
+
+  /**
+   * A cfg file's own lines (header or kept lines) rewritten for a crosshair
+   * converted from one screen height to another: every copy of code becomes
+   * newCode, and the height from becomes to in the text of comments and
+   * echo/say lines (see lineParts and heightInTextPattern). A command's value
+   * is never changed. Returns { lines, changes }, with one change per line that
+   * is different: { before, after, code, heights }, where code says whether
+   * the share code changed and heights counts the heights changed.
+   */
+  function rewriteForHeight(lines, { code, newCode, from, to }) {
+    const codePattern =
+      code && newCode && code !== newCode ? new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`, "g") : null;
+    const heightPattern = isHeight(to) && from !== to ? heightInTextPattern(from) : null;
+    const changes = [];
+    const out = lines.map((line) => {
+      const withCode = codePattern ? line.replace(codePattern, newCode) : line;
+      let heights = 0;
+      const after = heightPattern
+        ? lineParts(withCode)
+            .map((part) =>
+              part.isText
+                ? part.text.replace(heightPattern, () => {
+                    heights++;
+                    return String(to);
+                  })
+                : part.text
+            )
+            .join("")
+        : withCode;
+      if (after !== line) changes.push({ before: line, after, code: withCode !== line, heights });
+      return after;
+    });
+    return { lines: out, changes };
+  }
+
+  // ---------------------------------------------------------------------
+  // Folders: files opened from a folder keep their path in it ("1920x1440/
+  // dust2_t/x.cfg", always with /), and are saved back into a ZIP in the same
+  // folders.
+  // ---------------------------------------------------------------------
+
+  const MAX_FOLDER_FILES = 5000;
+  const MAX_OTHER_FILE_BYTES = 50 * 1024 * 1024;
+
+  /**
+   * Files that are of no use in a copy of the folder: the ones Windows and
+   * macOS make by themselves, and hidden files and folders (.git, .DS_Store).
+   */
+  function isIgnoredPath(path) {
+    return String(path)
+      .split("/")
+      .some((part) => part.startsWith(".") || /^(desktop\.ini|thumbs\.db|ehthumbs\.db|__macosx)$/i.test(part));
+  }
+
+  /**
+   * Sorts paths the way a file manager lists a folder: folder by folder, the
+   * folders before the files, names in natural order and case ignored
+   * (Spawn9 before Spawn12).
+   */
+  function comparePaths(a, b) {
+    const x = String(a).split("/");
+    const y = String(b).split("/");
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      const xIsFile = i === x.length - 1;
+      const yIsFile = i === y.length - 1;
+      if (xIsFile !== yIsFile) return xIsFile ? 1 : -1;
+      const order = x[i].localeCompare(y[i], undefined, { numeric: true, sensitivity: "base" });
+      if (order) return order;
+    }
+    return x.length - y.length || String(a).localeCompare(String(b));
+  }
+
+  /**
+   * Where files go in a ZIP: inside the folder they were opened from. When
+   * every path starts with the same folder, that folder is the ZIP itself, so
+   * it is left out of the names ("1920x1440/dust2_t/x.cfg" -> "dust2_t/x.cfg").
+   * Returns { root, names }; root is "" when nothing was left out.
+   */
+  function zipLayout(paths) {
+    const firsts = paths.map((path) => (String(path).includes("/") ? String(path).split("/")[0] : null));
+    const root = firsts.length && firsts.every((first) => first !== null && first === firsts[0]) ? firsts[0] : "";
+    return { root, names: paths.map((path) => (root ? String(path).slice(root.length + 1) : String(path))) };
+  }
+
+  /**
+   * The name a ZIP of converted files is offered under. With the folder they
+   * came from, it is that folder's name, its height changed when the name has
+   * the files' height in it (1920x1440 -> 1920x1080, as in the files' text),
+   * and otherwise the target added (my crosshairs-1080p). sourceHeight is
+   * the height the files are for, or null when they are for several.
+   */
+  function zipFileName({ root = "", sourceHeight = null, target = null }) {
+    const converted = isHeight(target) && target !== sourceHeight;
+    if (!root) return converted ? `crosshairs-${target}p.zip` : "crosshairs.zip";
+    if (!converted) return `${root}.zip`;
+    if (sourceHeight !== null) {
+      const renamed = root.replace(heightInTextPattern(sourceHeight), String(target));
+      if (renamed !== root) return `${renamed}.zip`;
+    }
+    return `${root}-${target}p.zip`;
+  }
+
   // ---------------------------------------------------------------------
   // ZIP archive (stored, no compression), for saving several files at once
   // ---------------------------------------------------------------------
@@ -903,15 +1116,23 @@
     MAX_HEIGHT,
     MAX_CFG_FILES,
     MAX_CFG_FILE_BYTES,
+    MAX_FOLDER_FILES,
+    MAX_OTHER_FILE_BYTES,
     COMMAND_NAMES,
     decodeCrosshairCode,
     crosshairToConVars,
     readTargetHeight,
     convertToHeight,
+    convertCode,
     cappedSizes,
     findShareCodes,
     parseCfgFile,
     buildCfgFile,
+    rewriteForHeight,
+    isIgnoredPath,
+    comparePaths,
+    zipLayout,
+    zipFileName,
     makeZip,
     VARIABLES,
     variableValues,

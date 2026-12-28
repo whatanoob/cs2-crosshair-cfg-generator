@@ -47,6 +47,8 @@
     batchClose: $("batch-close"),
     batchAddBtn: $("batch-add-btn"),
     batchFile: $("batch-file"),
+    batchFolderBtn: $("batch-folder-btn"),
+    batchFolder: $("batch-folder"),
     batchTarget: $("batch-target"),
     batchTargetStatus: $("batch-target-status"),
     batchViewBtns: document.querySelectorAll("#batch-dialog [data-view]"),
@@ -58,7 +60,13 @@
     batchBody: $("batch-body"),
     batchEmpty: $("batch-empty"),
     batchChoose: $("batch-choose"),
+    batchChooseFolder: $("batch-choose-folder"),
     batchView: $("batch-view"),
+    batchOthers: $("batch-others"),
+    batchSaveOthers: $("batch-save-others"),
+    batchOthersText: $("batch-others-text"),
+    batchOthersSummary: $("batch-others-summary"),
+    batchOthersList: $("batch-others-list"),
     batchSelectAll: $("batch-select-all"),
     batchSelectNone: $("batch-select-none"),
     batchSelectedCount: $("batch-selected-count"),
@@ -107,6 +115,8 @@
       targetHeight: Core.readTargetHeight(String(stored.targetHeight ?? "")).height,
       batchView: stored.batchView === "grid" ? "grid" : "details",
       batchRows: [1, 2, 3].includes(stored.batchRows) ? stored.batchRows : 1,
+      // Whether a ZIP also gets the files from opened folders that aren't crosshair files.
+      batchSaveOthers: stored.batchSaveOthers === true,
     };
   }
 
@@ -120,6 +130,7 @@
           targetHeight: prefs.targetHeight,
           batchView: prefs.batchView,
           batchRows: prefs.batchRows,
+          batchSaveOthers: prefs.batchSaveOthers,
           // Only locked fields keep their text between visits.
           fields: prefs.fields.map((f) => ({ ...f, value: f.locked ? f.value : "" })),
         })
@@ -142,8 +153,22 @@
     chooser: null, // { mode: "export" | "import", items: [{ preset, checked }], dropped }
   };
 
+  /**
+   * text is a string, or a list of strings and { text, problem } parts: a
+   * problem part shows in red, so only what went wrong stands out.
+   */
   function setStatus(el, text, tone) {
-    el.textContent = text;
+    const parts = Array.isArray(text) ? text : [text];
+    el.replaceChildren(
+      ...parts.map((part) => {
+        if (typeof part === "string") return part;
+        if (!part.problem) return part.text;
+        const span = document.createElement("span");
+        span.className = "status-problem";
+        span.textContent = part.text;
+        return span;
+      })
+    );
     el.classList.remove("status-ok", "status-error", "status-warn");
     if (tone) {
       el.classList.add(`status-${tone}`);
@@ -845,16 +870,21 @@
    * (opened with the name filled in only if there is one). Browsers without one
    * (Firefox, Safari) can only download: that uses fallbackFileName when there
    * is no name, because an empty name would give a random name with the wrong
-   * extension. Resolves to { result: "saved" | "downloaded" | "cancelled", name }.
+   * extension. content may be a function that makes it (async too): it is
+   * called once the save window has been answered, so the window opens right
+   * away, while the click still allows it.
+   * Resolves to { result: "saved" | "downloaded" | "cancelled", name }.
    */
   async function saveFile({ content, fileName, fallbackFileName, description, mime, extension }) {
+    let data = typeof content === "function" ? null : content;
+    const make = async () => (data ??= await content());
     if (typeof window.showSaveFilePicker === "function") {
       try {
         const options = { types: [{ description, accept: { [mime]: [extension] } }] };
         if (fileName) options.suggestedName = fileName;
         const handle = await window.showSaveFilePicker(options);
         const writable = await handle.createWritable();
-        await writable.write(content);
+        await writable.write(await make());
         await writable.close();
         return { result: "saved", name: handle.name };
       } catch (err) {
@@ -863,7 +893,8 @@
       }
     }
     const name = fileName || fallbackFileName || "";
-    downloadWithLink(content, name, typeof content === "string" ? `${mime};charset=utf-8` : mime);
+    const bytes = await make();
+    downloadWithLink(bytes, name, typeof bytes === "string" ? `${mime};charset=utf-8` : mime);
     return { result: "downloaded", name };
   }
 
@@ -1244,15 +1275,17 @@
     spreadLimit: "spread limit",
   };
 
-  /** "gap 3 → 4, ..., thickness 27 → 32 (capped from 36), ..." */
+  /**
+   * "gap 3 → 4, ..., thickness 27 → 32 (capped from 36), ...", as parts for
+   * setStatus: a capped size the crosshair's style draws is a problem.
+   */
   function sizeChanges(from, to, capped = []) {
-    return Object.entries(SIZE_LABELS)
-      .map(([key, label]) => {
-        const text = `${label} ${from[key]} → ${to[key]}`;
-        const cap = capped.find((c) => c.key === key);
-        return cap ? `${text} (capped from ${cap.wanted})` : text;
-      })
-      .join(", ");
+    return Object.entries(SIZE_LABELS).flatMap(([key, label], i) => {
+      const text = `${label} ${from[key]} → ${to[key]}`;
+      const cap = capped.find((c) => c.key === key);
+      const part = cap ? { text: `${text} (capped from ${cap.wanted})`, problem: cap.drawn } : text;
+      return i ? [", ", part] : [part];
+    });
   }
 
   /**
@@ -1278,9 +1311,10 @@
     } else if (read.height !== null) {
       const capped = Core.cappedSizes(state.decoded, read.height);
       const warning = cappedWarning(capped);
-      message = `Converted from ${state.decoded.screenHeight} to ${read.height} px: ${sizeChanges(state.decoded, state.settings, capped)}.`;
-      if (warning) message += ` ${warning}`;
-      tone = warning ? "error" : "ok"; // red: the crosshair won't look the same
+      // Green; only the capped sizes and the warning are red.
+      message = [`Converted from ${state.decoded.screenHeight} to ${read.height} px: `, ...sizeChanges(state.decoded, state.settings, capped), "."];
+      if (warning) message.push(" ", { text: warning, problem: true });
+      tone = "ok";
     }
     showTargetStatus(els.targetHeight, els.targetStatus, read, message, tone);
   }
@@ -1427,16 +1461,34 @@
   // ---------------------------------------------------------------------
 
   const batch = {
-    items: [], // see makeBatchItem
+    items: [], // see makeBatchItem; kept in the order of their paths
+    // Files from opened folders that aren't crosshair files: [{ path, file }].
+    // A ZIP can include them, unchanged.
+    others: [],
     nextId: 1,
     targetPrefilled: false, // the window's target starts as the main page's, once
     dropTimer: 0,
+    renderedTarget: null, // the height the view was last built for
+    targetTimer: 0,
   };
 
-  function makeBatchItem(file, parsed) {
+  /** The folder part of a path ("1920x1440/dust2_t"), or "" for a file on its own. */
+  function folderOf(path) {
+    const at = path.lastIndexOf("/");
+    return at < 0 ? "" : path.slice(0, at);
+  }
+
+  /**
+   * path is where the file is in the folder it was opened from
+   * ("1920x1440/dust2_t/x.cfg"), or just its name. It tells files apart, so
+   * two files of the same name in different folders are both kept.
+   */
+  function makeBatchItem(file, parsed, path) {
     return {
       id: `b${batch.nextId++}`,
       fileName: file.name,
+      path,
+      folder: folderOf(path),
       modified: file.lastModified || 0, // when the file was last saved, as the system reports it
       code: parsed.code,
       decoded: parsed.decoded,
@@ -1461,6 +1513,11 @@
     return els.batchView.querySelector(`[data-id="${id}"]`);
   }
 
+  /** Every row or card in the view, by item id. */
+  function batchNodes() {
+    return new Map([...els.batchView.querySelectorAll("[data-id]")].map((node) => [node.dataset.id, node]));
+  }
+
   function batchTargetHeight() {
     return Core.readTargetHeight(els.batchTarget.value).height;
   }
@@ -1474,8 +1531,23 @@
     return Core.crosshairToConVars(Core.convertToHeight(item.decoded, batchTargetHeight()));
   }
 
+  /**
+   * The file's own lines as they are saved. When converting, the share code
+   * becomes the code for the target height, and the height in the text
+   * (Resolution: 1920x1440) the target height: { header, rest, changes }.
+   */
+  function itemRewrite(item) {
+    if (!isConverted(item)) return { header: item.header, rest: item.rest, changes: [] };
+    const to = batchTargetHeight();
+    const options = { code: item.code, newCode: Core.convertCode(item.code, to), from: item.decoded.screenHeight, to };
+    const header = Core.rewriteForHeight(item.header.split(/\r\n|\r|\n/), options);
+    const rest = Core.rewriteForHeight(item.rest, options);
+    return { header: header.lines.join("\n"), rest: rest.lines, changes: [...header.changes, ...rest.changes] };
+  }
+
   function itemOutput(item) {
-    return Core.buildCfgFile({ header: item.header, conVars: itemConVars(item), rest: item.rest });
+    const { header, rest } = itemRewrite(item);
+    return Core.buildCfgFile({ header, conVars: itemConVars(item), rest });
   }
 
   function itemHeightText(item) {
@@ -1538,6 +1610,8 @@
       const sizes = nameList(capped.map((c) => `${SIZE_LABELS[c.key]} at ${c.value} (would be ${c.wanted})`), 5);
       add("problem", `Converting to ${batchTargetHeight()} px, CS2's limits cap ${sizes}, so the crosshair won't look exactly like the original.`);
     }
+    const rewritten = rewriteNote(item);
+    if (rewritten) add("info", rewritten);
     if (item.otherCodes.length) {
       add("info", `The file has ${item.otherCodes.length + 1} share codes; the first one is used.`);
     }
@@ -1566,12 +1640,31 @@
     return notes;
   }
 
+  /** What converting changes in the file's own lines, as a note, or "" when nothing does. */
+  function rewriteNote(item) {
+    const { changes } = itemRewrite(item);
+    const code = changes.some((c) => c.code);
+    const heightLines = changes.filter((c) => c.heights).length;
+    if (!code && !heightLines) return "";
+    const to = batchTargetHeight();
+    const parts = [];
+    if (code) parts.push(`writes the share code for ${to} px`);
+    if (heightLines) parts.push(`changes ${item.decoded.screenHeight} to ${to} in the text of ${plural(heightLines, "line")}`);
+    return `Saving at ${to} px also ${parts.join(", and ")}.`;
+  }
+
   function hasDiff(item) {
-    return item.otherCodes.length > 0 || item.differing.length > 0 || item.otherCrosshairLines.length > 0;
+    return (
+      item.otherCodes.length > 0 ||
+      item.differing.length > 0 ||
+      item.otherCrosshairLines.length > 0 ||
+      itemRewrite(item).changes.length > 0
+    );
   }
 
   function diffLabel(item) {
     if (item.differing.length) return "differences";
+    if (itemRewrite(item).changes.length) return "changes";
     if (item.otherCrosshairLines.length) return item.otherCrosshairLines.length === 1 ? "line" : "lines";
     return "codes";
   }
@@ -1653,6 +1746,25 @@
         }
       }
       panel.appendChild(table);
+    }
+
+    const { changes } = itemRewrite(item);
+    if (changes.length) {
+      panel.appendChild(makeDiffHeading(`Changed for ${target} px`));
+      const list = document.createElement("ul");
+      list.className = "diff-lines diff-changes";
+      for (const change of changes) {
+        const li = document.createElement("li");
+        const before = document.createElement("span");
+        before.className = "diff-old";
+        before.appendChild(makeCode(change.before.trim()));
+        const after = document.createElement("span");
+        after.className = "diff-new";
+        after.appendChild(makeCode(change.after.trim()));
+        li.append(before, after);
+        list.appendChild(li);
+      }
+      panel.appendChild(list);
     }
 
     if (item.otherCrosshairLines.length) {
@@ -1761,39 +1873,90 @@
     return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
   }
 
-  async function addBatchFiles(fileList) {
-    const files = Array.from(fileList || []);
-    if (files.length === 0) return;
-    const maxMb = Math.round(Core.MAX_CFG_FILE_BYTES / (1024 * 1024));
+  function megabytes(bytes) {
+    return `${Math.round(bytes / (1024 * 1024))} MB`;
+  }
+
+  // Only a .cfg or .txt file of up to 1 MB in a folder is read to see whether
+  // it is a crosshair file; any other file there is one of the folder's others.
+  function mayBeCrosshairFile(file) {
+    return /\.(cfg|txt)$/i.test(file.name) && file.size <= Core.MAX_CFG_FILE_BYTES;
+  }
+
+  /** Where an opened file goes: the item with the same path, or for a file on its own the only one of that name. */
+  function itemIndexFor(path, name) {
+    const at = batch.items.findIndex((item) => item.path.toLowerCase() === path.toLowerCase());
+    if (at >= 0 || path.includes("/")) return at;
+    const same = batch.items.filter((item) => item.fileName.toLowerCase() === name.toLowerCase());
+    return same.length === 1 ? batch.items.indexOf(same[0]) : -1;
+  }
+
+  function addOtherFile(file, path) {
+    const at = batch.others.findIndex((other) => other.path.toLowerCase() === path.toLowerCase());
+    const other = { path, file };
+    if (at >= 0) batch.others[at] = other;
+    else batch.others.push(other);
+  }
+
+  /**
+   * Adds files: [{ file, path }], where path is the file's place in the folder
+   * it was opened from ("1920x1440/dust2_t/x.cfg") or just its name. A file
+   * with the same path replaces the one already here; a file on its own
+   * replaces the only one of its name, which keeps its folder. Files in a
+   * folder that aren't crosshair files become the folder's other files; on
+   * their own they are skipped. unreadFolders and truncated come from reading
+   * dropped folders.
+   */
+  async function addBatchFiles(entries, { unreadFolders = [], truncated = false } = {}) {
+    if (!entries.length && !unreadFolders.length) return;
+    let list = entries.filter((entry) => !Core.isIgnoredPath(entry.path));
+    if (list.length > Core.MAX_FOLDER_FILES) {
+      list = list.slice(0, Core.MAX_FOLDER_FILES);
+      truncated = true;
+    }
     const skipped = [];
     const arrived = []; // ids of the files added or replaced
+    const roots = new Set();
     let added = 0;
     let replaced = 0;
+    let others = 0;
 
-    for (const file of files) {
-      if (file.size > Core.MAX_CFG_FILE_BYTES) {
-        skipped.push(`${file.name} (over ${maxMb} MB)`);
+    for (const { file, path } of list) {
+      const inFolder = path.includes("/");
+      if (inFolder) roots.add(path.split("/")[0]);
+      let parsed = null;
+      if (!inFolder && file.size > Core.MAX_CFG_FILE_BYTES) {
+        skipped.push(`${file.name} (over ${megabytes(Core.MAX_CFG_FILE_BYTES)})`);
         continue;
       }
-      let text;
-      try {
-        text = await readFileText(file);
-      } catch {
-        skipped.push(`${file.name} (couldn't be read)`);
+      if (!inFolder || mayBeCrosshairFile(file)) {
+        let text;
+        try {
+          text = await readFileText(file);
+        } catch {
+          skipped.push(`${path} (couldn't be read)`);
+          continue;
+        }
+        parsed = Core.parseCfgFile(text);
+        if (parsed.error) parsed = null;
+      }
+      if (!parsed) {
+        if (!inFolder) {
+          skipped.push(`${file.name} (no share code)`);
+        } else if (file.size > Core.MAX_OTHER_FILE_BYTES) {
+          skipped.push(`${path} (over ${megabytes(Core.MAX_OTHER_FILE_BYTES)})`);
+        } else {
+          addOtherFile(file, path);
+          others++;
+        }
         continue;
       }
-      const parsed = Core.parseCfgFile(text);
-      if (parsed.error) {
-        skipped.push(`${file.name} (no share code)`);
-        continue;
-      }
-      // A file with the same name replaces the one already here.
-      const at = batch.items.findIndex((item) => item.fileName.toLowerCase() === file.name.toLowerCase());
+      const at = itemIndexFor(path, file.name);
       if (at < 0 && batch.items.length >= Core.MAX_CFG_FILES) {
-        skipped.push(`${file.name} (the window holds up to ${Core.MAX_CFG_FILES} files)`);
+        skipped.push(`${path} (the window holds up to ${Core.MAX_CFG_FILES} crosshair files)`);
         continue;
       }
-      const item = makeBatchItem(file, parsed);
+      const item = makeBatchItem(file, parsed, at >= 0 && !inFolder ? batch.items[at].path : path);
       if (at >= 0) {
         batch.items[at] = item;
         replaced++;
@@ -1803,12 +1966,24 @@
       }
       arrived.push(item.id);
     }
+    batch.items.sort((a, b) => Core.comparePaths(a.path, b.path));
+    batch.others.sort((a, b) => Core.comparePaths(a.path, b.path));
 
     const parts = [];
-    if (added) parts.push(`Added ${plural(added, "file")}.`);
+    const from = roots.size === 1 && list.every((entry) => entry.path.includes("/")) ? ` from ${[...roots][0]}` : "";
+    if (added) parts.push(`Added ${plural(added, "file")}${from}.`);
     if (replaced) parts.push(`Replaced ${plural(replaced, "file")} with the same name.`);
+    if (others) {
+      parts.push(`${others === 1 ? "1 other file in the folder isn't a crosshair file" : `${others} other files in the folder aren't crosshair files`}.`);
+    }
+    if (truncated) parts.push(`Only the first ${Core.MAX_FOLDER_FILES} files in the folder were looked at.`);
+    if (unreadFolders.length) {
+      parts.push(`The browser couldn't read the dropped folder ${nameList(unreadFolders)}; use Open folder… instead.`);
+    }
     if (skipped.length) parts.push(`Skipped ${skipped.length}: ${listNames(skipped)}.`);
-    setStatus(els.batchNotice, parts.join(" "), skipped.length ? "warn" : "ok");
+    if (!parts.length) parts.push("There was nothing to add.");
+    const warn = skipped.length || unreadFolders.length || truncated || !(added || replaced || others);
+    setStatus(els.batchNotice, parts.join(" "), warn ? "warn" : "ok");
     setStatus(els.batchSaveStatus, "", null);
     renderBatch();
     updateBatchOpenBtn();
@@ -1827,8 +2002,11 @@
     el.classList.add("is-flash");
   }
 
+  // Made once: a new formatter for every file slows big folders down.
+  const modifiedFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium" });
+
   function formatModified(time) {
-    return time ? new Date(time).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" }) : "";
+    return time ? modifiedFormat.format(time) : "";
   }
 
   // --- Rendering ---
@@ -1843,12 +2021,14 @@
     els.batchView.hidden = n === 0;
     renderBatchView();
     updateBatchTargetStatus();
+    updateBatchOthers();
     updateBatchSelection();
   }
 
   /** Rebuilds the current view, keeping the scroll position. */
   function renderBatchView() {
     const { scrollLeft, scrollTop } = els.batchBody;
+    batch.renderedTarget = batchTargetHeight();
     els.batchView.textContent = "";
     if (batch.items.length) {
       els.batchView.appendChild(prefs.batchView === "grid" ? renderGrid() : renderDetails());
@@ -1863,7 +2043,7 @@
     box.className = "batch-check";
     box.id = `select-${item.id}`;
     box.checked = item.selected;
-    box.setAttribute("aria-label", `Select ${item.fileName}`);
+    box.setAttribute("aria-label", `Select ${item.path}`);
     box.addEventListener("change", () => {
       item.selected = box.checked;
       const node = batchNode(item.id);
@@ -1871,6 +2051,15 @@
       updateBatchSelection();
     });
     return box;
+  }
+
+  /** The folder a file is in, as a small line above its name. */
+  function makeFolderLine(className, item) {
+    const line = document.createElement("span");
+    line.className = className;
+    line.textContent = item.folder;
+    line.title = `In ${item.folder}`;
+    return line;
   }
 
   function makeEditedBadge(item) {
@@ -1893,7 +2082,7 @@
   }
 
   function makeRemoveButton(item) {
-    return makeIconButton("batch-remove", "✕", `Remove ${item.fileName} from the list`, () => removeBatchItems([item.id]));
+    return makeIconButton("batch-remove", "✕", `Remove ${item.path} from the list`, () => removeBatchItems([item.id]));
   }
 
   // Details view: one row per file
@@ -1944,11 +2133,12 @@
 
     const fileCell = tr.insertCell();
     fileCell.className = "col-file";
+    if (item.folder) fileCell.appendChild(makeFolderLine("batch-folder", item));
     const name = document.createElement("label");
     name.htmlFor = `select-${item.id}`;
     name.className = "batch-file-name";
     name.textContent = item.fileName;
-    name.title = item.fileName;
+    name.title = item.path;
     fileCell.append(name, makeEditedBadge(item));
 
     const modifiedCell = tr.insertCell();
@@ -1982,8 +2172,8 @@
     const actions = tr.insertCell();
     actions.className = "col-actions";
     actions.append(
-      makeTextButton("row-btn", "Edit", `Edit ${item.fileName} in the grid`, () => editInGrid(item.id)),
-      makeTextButton("row-btn", "Save", `Save ${item.fileName}`, () => saveBatchItems([item])),
+      makeTextButton("row-btn", "Edit", `Edit ${item.path} in the grid`, () => editInGrid(item.id)),
+      makeTextButton("row-btn", "Save", `Save ${item.path}`, () => saveBatchItems([item])),
       makeRemoveButton(item)
     );
     return tr;
@@ -2022,10 +2212,11 @@
     const name = document.createElement("span");
     name.className = "card-name";
     name.textContent = item.fileName;
-    name.title = `${item.fileName}\nModified ${formatModified(item.modified)}`;
+    name.title = `${item.path}\nModified ${formatModified(item.modified)}`;
     toggle.append(chevron, name);
     toggle.addEventListener("click", () => setCollapsed(item, !item.collapsed));
     head.append(makeItemCheckbox(item), toggle, makeEditedBadge(item), makeRemoveButton(item));
+    const folder = item.folder ? makeFolderLine("card-folder", item) : null;
 
     const meta = document.createElement("div");
     meta.className = "card-meta";
@@ -2049,7 +2240,7 @@
     editor.value = item.header;
     editor.rows = headerRows(item.header);
     editor.placeholder = "No lines above the commands";
-    editor.setAttribute("aria-label", `Lines above the commands in ${item.fileName}`);
+    editor.setAttribute("aria-label", `Lines above the commands in ${item.path}`);
     editor.addEventListener("input", () => {
       item.header = editor.value;
       refreshEdited(item);
@@ -2085,7 +2276,7 @@
     const summary = document.createElement("summary");
     summary.textContent = commandsSummary(item);
     const pre = document.createElement("pre");
-    pre.textContent = [...itemConVars(item), ...item.rest].join("\n").trimEnd();
+    pre.textContent = [...itemConVars(item), ...itemRewrite(item).rest].join("\n").trimEnd();
     commands.append(summary, pre);
     commands.addEventListener("toggle", () => {
       item.showCommands = commands.open;
@@ -2093,17 +2284,17 @@
 
     const actions = document.createElement("div");
     actions.className = "card-actions";
-    const revert = makeTextButton("row-btn card-revert", "Undo edits", `Undo the edits to ${item.fileName}`, () => {
+    const revert = makeTextButton("row-btn card-revert", "Undo edits", `Undo the edits to ${item.path}`, () => {
       item.header = item.originalHeader;
       editor.value = item.header;
       refreshEdited(item);
       editor.focus();
     });
     revert.hidden = !isEdited(item);
-    actions.append(revert, makeTextButton("row-btn", "Save", `Save ${item.fileName}`, () => saveBatchItems([item])));
+    actions.append(revert, makeTextButton("row-btn", "Save", `Save ${item.path}`, () => saveBatchItems([item])));
 
     body.append(editor, notes, ...(diff ? [diff] : []), commands, actions);
-    li.append(head, meta, body);
+    li.append(head, ...(folder ? [folder] : []), meta, body);
     applyCollapsed(li, item);
     return li;
   }
@@ -2123,7 +2314,12 @@
   }
 
   function setAllCollapsed(collapsed) {
-    batch.items.forEach((item) => setCollapsed(item, collapsed));
+    const nodes = batchNodes();
+    for (const item of batch.items) {
+      item.collapsed = collapsed;
+      const card = nodes.get(item.id);
+      if (card) applyCollapsed(card, item);
+    }
   }
 
   function refreshEdited(item) {
@@ -2166,7 +2362,6 @@
     const read = Core.readTargetHeight(els.batchTarget.value);
     const n = batch.items.length;
     let message = "Empty keeps every file's sizes as stored.";
-    let tone = null;
     if (read.height !== null && n === 0) {
       message = `Files are converted to ${read.height} px.`;
     } else if (read.height !== null) {
@@ -2176,34 +2371,67 @@
       message += ".";
       const capped = batch.items.filter((item) => itemCapped(item).length).length;
       if (capped) {
-        message += ` ${capped === 1 ? "1 file has" : `${capped} files have`} sizes capped at CS2's limits.`;
-        tone = "error";
+        const text = `${capped === 1 ? "1 file has" : `${capped} files have`} sizes capped at CS2's limits.`;
+        message = [message, " ", { text, problem: true }];
       }
     }
-    showTargetStatus(els.batchTarget, els.batchTargetStatus, read, message, tone);
+    showTargetStatus(els.batchTarget, els.batchTargetStatus, read, message, null);
   }
 
   function selectedItems() {
     return batch.items.filter((item) => item.selected);
   }
 
+  /** The folders' other files that Save adds to the ZIP: all of them when the box is ticked. */
+  function othersToSave() {
+    return prefs.batchSaveOthers ? batch.others : [];
+  }
+
   function updateBatchSelection() {
     const n = batch.items.length;
     const chosen = selectedItems().length;
+    // The other files only go along with crosshair files, never on their own.
+    const total = chosen ? chosen + othersToSave().length : 0;
     els.batchSelectedCount.textContent = n ? `${chosen} of ${n} selected` : "";
     els.batchSelectAll.disabled = n === 0 || chosen === n;
     els.batchSelectNone.disabled = chosen === 0;
     els.batchRemoveBtn.disabled = chosen === 0;
-    els.batchSaveBtn.disabled = chosen === 0;
+    els.batchSaveBtn.disabled = total === 0;
     els.batchSaveBtn.textContent =
-      chosen === 0 ? "Save selected" : chosen === 1 ? "Save 1 file" : `Save ${chosen} files (.zip)`;
+      total === 0 ? "Save selected" : total === 1 ? "Save 1 file" : `Save ${total} files (.zip)`;
   }
 
+  /** The line under the list for the files from opened folders that aren't crosshair files. */
+  function updateBatchOthers() {
+    const n = batch.others.length;
+    els.batchOthers.hidden = n === 0;
+    if (!n) return;
+    els.batchSaveOthers.checked = prefs.batchSaveOthers;
+    els.batchOthersText.textContent =
+      n === 1
+        ? "Also save the 1 file in the folder that isn't a crosshair file, unchanged"
+        : `Also save the ${n} files in the folder that aren't crosshair files, unchanged`;
+    els.batchOthersSummary.textContent = n === 1 ? "Which file?" : "Which files?";
+    els.batchOthersList.replaceChildren(
+      ...batch.others.map((other) => {
+        const li = document.createElement("li");
+        li.textContent = other.path;
+        return li;
+      })
+    );
+  }
+
+  /** Ticks or unticks every file in place: rebuilding the view is slow with many files. */
   function setAllSelected(selected) {
-    batch.items.forEach((item) => {
+    const nodes = batchNodes();
+    for (const item of batch.items) {
       item.selected = selected;
-    });
-    renderBatchView();
+      const node = nodes.get(item.id);
+      if (!node) continue;
+      node.classList.toggle("is-selected", selected);
+      const box = node.querySelector(".batch-check");
+      if (box) box.checked = selected;
+    }
     updateBatchSelection();
   }
 
@@ -2212,6 +2440,7 @@
     const firstIndex = batch.items.findIndex((item) => gone.has(item.id));
     if (firstIndex < 0) return;
     batch.items = batch.items.filter((item) => !gone.has(item.id));
+    if (batch.items.length === 0) batch.others = []; // nothing left for them to go along with
     setStatus(els.batchNotice, `Removed ${plural(gone.size, "file")} from the list.`, null);
     setStatus(els.batchSaveStatus, "", null);
     renderBatch();
@@ -2223,10 +2452,17 @@
     (target || els.batchAddBtn).focus();
   }
 
-  async function saveBatchItems(items) {
+  /**
+   * Saves files: one as a .cfg, several as a ZIP in which each file is in its
+   * folder (see Core.zipLayout). others are files from opened folders that
+   * aren't crosshair files; they go into the ZIP unchanged.
+   */
+  async function saveBatchItems(items, others = []) {
     if (items.length === 0) return;
     let saved;
-    if (items.length === 1) {
+    let count = items.length;
+    const unread = [];
+    if (items.length === 1 && others.length === 0) {
       saved = await saveFile({
         content: itemOutput(items[0]),
         fileName: items[0].fileName,
@@ -2236,10 +2472,24 @@
         extension: ".cfg",
       });
     } else {
-      const target = batchTargetHeight();
+      const paths = [...items.map((item) => item.path), ...others.map((other) => other.path)];
+      const { root, names } = Core.zipLayout(paths);
+      const heights = unique(items.map((item) => item.decoded.screenHeight));
       saved = await saveFile({
-        content: Core.makeZip(items.map((item) => ({ name: item.fileName, content: itemOutput(item) }))),
-        fileName: target === null ? "crosshairs.zip" : `crosshairs-${target}p.zip`,
+        // Made once the save window is answered: reading the other files can take a moment.
+        content: async () => {
+          const files = items.map((item, i) => ({ name: names[i], content: itemOutput(item) }));
+          for (const [i, other] of others.entries()) {
+            try {
+              files.push({ name: names[items.length + i], content: new Uint8Array(await other.file.arrayBuffer()) });
+            } catch {
+              unread.push(other.path); // changed or moved since it was opened
+            }
+          }
+          count = files.length;
+          return Core.makeZip(files);
+        },
+        fileName: Core.zipFileName({ root, sourceHeight: heights.length === 1 ? heights[0] : null, target: batchTargetHeight() }),
         description: "ZIP archive",
         mime: "application/zip",
         extension: ".zip",
@@ -2250,8 +2500,10 @@
       setStatus(els.batchSaveStatus, "", null);
       return;
     }
-    const what = items.length === 1 ? `"${saved.name}"` : `"${saved.name}" with ${plural(items.length, "file")}`;
-    setStatus(els.batchSaveStatus, `${saved.result === "saved" ? "Saved" : "Downloaded"} ${what}.`, "ok");
+    const zipped = !(items.length === 1 && others.length === 0);
+    let text = `${saved.result === "saved" ? "Saved" : "Downloaded"} "${saved.name}"${zipped ? ` with ${plural(count, "file")}` : ""}.`;
+    if (unread.length) text += ` Couldn't read ${plural(unread.length, "other file")}, so ${unread.length === 1 ? "it was" : "they were"} left out: ${listNames(unread)}.`;
+    setStatus(els.batchSaveStatus, text, unread.length ? "warn" : "ok");
   }
 
   // --- Dropping files (anywhere on the page opens the window) ---
@@ -2268,12 +2520,73 @@
     batch.dropTimer = setTimeout(() => els.batchBody.classList.remove("is-drop"), 200);
   });
 
-  document.addEventListener("drop", (event) => {
+  /**
+   * What was dropped, taken while the drop event lasts (the browser empties
+   * it afterwards): each item's entry, through which a folder can be read,
+   * and its file.
+   */
+  function takeDropped(dataTransfer) {
+    const items = Array.from(dataTransfer.items || []);
+    if (!items.length) return Array.from(dataTransfer.files || []).map((file) => ({ entry: null, file }));
+    return items.map((item) => ({
+      entry: typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null,
+      file: typeof item.getAsFile === "function" ? item.getAsFile() : null,
+    }));
+  }
+
+  /**
+   * Reads every file in the dropped folders, with its path from the dropped
+   * folder on: { entries: [{ file, path }], unreadFolders, truncated }. A
+   * folder the browser won't read (Chrome on a page opened from the disk)
+   * is named in unreadFolders.
+   */
+  async function readDropped(dropped) {
+    const entries = [];
+    const unreadFolders = [];
+    let truncated = false;
+    const readSome = (reader) => new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    const fileOf = (entry) => new Promise((resolve, reject) => entry.file(resolve, reject));
+
+    async function walk(folder, found) {
+      const reader = folder.createReader();
+      for (let children = await readSome(reader); children.length; children = await readSome(reader)) {
+        for (const child of children) {
+          const path = child.fullPath.replace(/^\/+/, "");
+          if (Core.isIgnoredPath(path)) continue;
+          if (entries.length + found.length >= Core.MAX_FOLDER_FILES) {
+            truncated = true;
+            return;
+          }
+          if (child.isDirectory) await walk(child, found);
+          else found.push({ file: await fileOf(child), path });
+        }
+      }
+    }
+
+    for (const { entry, file } of dropped) {
+      if (entry && entry.isDirectory) {
+        const found = [];
+        try {
+          await walk(entry, found);
+          entries.push(...found);
+        } catch {
+          unreadFolders.push(entry.name);
+        }
+      } else if (file) {
+        entries.push({ file, path: file.name });
+      }
+    }
+    return { entries, unreadFolders, truncated };
+  }
+
+  document.addEventListener("drop", async (event) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
     els.batchBody.classList.remove("is-drop");
     if (!els.batchDialog.open) openBatch({ pick: false });
-    addBatchFiles(event.dataTransfer.files);
+    const dropped = takeDropped(event.dataTransfer);
+    const read = await readDropped(dropped);
+    await addBatchFiles(read.entries, read);
   });
 
   // In the grid, a plain mouse wheel scrolls sideways when there is nothing to scroll up and down.
@@ -2301,11 +2614,29 @@
   els.batchFile.addEventListener("change", async () => {
     const files = Array.from(els.batchFile.files || []);
     els.batchFile.value = "";
-    await addBatchFiles(files);
+    await addBatchFiles(files.map((file) => ({ file, path: file.name })));
   });
+  els.batchFolderBtn.addEventListener("click", () => els.batchFolder.click());
+  els.batchChooseFolder.addEventListener("click", () => els.batchFolder.click());
+  els.batchFolder.addEventListener("change", async () => {
+    // Every file in the folder and the folders in it, each with its path from the chosen folder on.
+    const files = Array.from(els.batchFolder.files || []);
+    els.batchFolder.value = "";
+    await addBatchFiles(files.map((file) => ({ file, path: file.webkitRelativePath || file.name })));
+  });
+  els.batchSaveOthers.addEventListener("change", () => {
+    prefs.batchSaveOthers = els.batchSaveOthers.checked;
+    savePrefs();
+    updateBatchSelection();
+  });
+  // The status follows every key; the view is rebuilt once typing stops, and only
+  // if the height changed ("1", "10" and "108" on the way to 1080 aren't heights).
   els.batchTarget.addEventListener("input", () => {
-    renderBatchView();
     updateBatchTargetStatus();
+    clearTimeout(batch.targetTimer);
+    batch.targetTimer = setTimeout(() => {
+      if (batchTargetHeight() !== batch.renderedTarget) renderBatchView();
+    }, 150);
   });
   els.batchTarget.addEventListener("blur", updateBatchTargetStatus);
   els.batchViewBtns.forEach((btn) => btn.addEventListener("click", () => setBatchView(btn.dataset.view)));
@@ -2315,7 +2646,7 @@
   els.batchSelectAll.addEventListener("click", () => setAllSelected(true));
   els.batchSelectNone.addEventListener("click", () => setAllSelected(false));
   els.batchRemoveBtn.addEventListener("click", () => removeBatchItems(selectedItems().map((item) => item.id)));
-  els.batchSaveBtn.addEventListener("click", () => saveBatchItems(selectedItems()));
+  els.batchSaveBtn.addEventListener("click", () => saveBatchItems(selectedItems(), othersToSave()));
 
   renderAll();
   renderPresets();
