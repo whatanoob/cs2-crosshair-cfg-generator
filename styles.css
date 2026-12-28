@@ -193,6 +193,11 @@ input.input-invalid {
   margin-bottom: 12px;
 }
 
+/* The line pointing to the video sits right under the explanation */
+.info-fieldset > .hint:has(+ .hint) {
+  margin-bottom: 4px;
+}
+
 /* Info fields */
 .fields-list {
   list-style: none;
