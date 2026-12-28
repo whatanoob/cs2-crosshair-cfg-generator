@@ -41,6 +41,7 @@
     downloadBtn: $("download-btn"),
     saveStatus: $("save-status"),
     batchOpenBtn: $("batch-open-btn"),
+    batchOpenLabel: $("batch-open-label"),
     batchDialog: $("batch-dialog"),
     batchCount: $("batch-count"),
     batchClose: $("batch-close"),
@@ -1739,7 +1740,7 @@
   // --- Opening and closing ---
   function updateBatchOpenBtn() {
     const n = batch.items.length;
-    els.batchOpenBtn.textContent = n ? `Crosshair files (${n})` : "Open cfg files…";
+    els.batchOpenLabel.textContent = n ? `Crosshair files (${n})` : "Open cfg files…";
   }
 
   function openBatch({ pick = true } = {}) {
